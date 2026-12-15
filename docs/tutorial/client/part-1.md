@@ -212,7 +212,7 @@ In the [next tutorial](./part-2.md), I'm going to talk about authenticating clie
 [6]: https://dotnet.microsoft.com/apps/maui
 [7]: https://platform.uno/
 [8]: https://learn.microsoft.com/windows/apps/winui/winui3/
-[9]: https://wpf-tutorial.com/
+[9]: https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/
 [todomvc]: https://github.com/CommunityToolkit/Datasync/tree/main/samples/todoapp-mvc
 [todoapp]: https://github.com/CommunityToolkit/Datasync/tree/main/samples/todoapp-tutorial
 [CommunityToolkit.MVVM]: https://learn.microsoft.com/en-us/dotnet/communitytoolkit/mvvm/

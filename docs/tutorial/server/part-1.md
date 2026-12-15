@@ -415,7 +415,7 @@ In the [next tutorial](./part-2.md), I'll cover the standard repositories that a
 [6]: https://dotnet.microsoft.com/apps/maui
 [7]: https://platform.uno/
 [8]: https://learn.microsoft.com/windows/apps/winui/winui3/
-[9]: https://wpf-tutorial.com/
+[9]: https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/
 [10]: https://github.com/ulid/spec
 [11]: https://github.com/twitter-archive/snowflake/tree/b3f6a3c6ca8e1b6847baa6ff42bf72201e2c2231
 [12]: https://www.rfc-editor.org/rfc/rfc9110.html
