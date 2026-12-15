@@ -7,6 +7,7 @@ using CommunityToolkit.Datasync.Client.Offline;
 using CommunityToolkit.Datasync.Client.Offline.OperationsQueue;
 using CommunityToolkit.Datasync.Client.Serialization;
 using CommunityToolkit.Datasync.Client.Test.Offline.Helpers;
+using CommunityToolkit.Datasync.Client.Threading;
 using CommunityToolkit.Datasync.TestCommon.Databases;
 using Microsoft.EntityFrameworkCore;
 using System.Net;
@@ -557,6 +558,115 @@ public class OperationsQueueManager_Tests : BaseTest
 
         newLlpContext.DatasyncOperationsQueue.Should().ContainSingle(op => op.ItemId == id)
             .Which.EntityType.Should().NotContain("Castle.Proxies");
+    }
+    #endregion
+
+    #region DiscardOperationsAsync
+    [Fact]
+    public async Task DiscardOperationsAsync_NullPredicate_Throws()
+    {
+        Func<Task> act = async () => _ = await queueManager.DiscardOperationsAsync(null!, TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<ArgumentNullException>();
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_DisposedContext_Throws()
+    {
+        this.context.Dispose();
+        Func<Task> act = async () => _ = await queueManager.DiscardOperationsAsync(o => true, TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<ObjectDisposedException>();
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_EmptyQueue_ReturnsZero()
+    {
+        int removed = await queueManager.DiscardOperationsAsync(o => true, TestContext.Current.CancellationToken);
+        removed.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_NoMatch_ReturnsZero_LeavesQueueIntact()
+    {
+        ClientMovie movie = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        this.context.Movies.Add(movie);
+        this.context.SaveChanges();
+
+        int removed = await queueManager.DiscardOperationsAsync(o => o.ItemId == "non-existent", TestContext.Current.CancellationToken);
+
+        removed.Should().Be(0);
+        this.context.DatasyncOperationsQueue.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_RemovesMatching_LeavesNonMatchingAndLocalEntitiesIntact()
+    {
+        ClientMovie movie1 = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        ClientMovie movie2 = new(TestData.Movies.Dune) { Id = Guid.NewGuid().ToString("N") };
+        Entity3 entity3 = new(Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow, "v1");
+        this.context.Movies.AddRange(movie1, movie2);
+        this.context.EntitySet3.Add(entity3);
+        this.context.SaveChanges();
+
+        int removed = await queueManager.DiscardOperationsAsync(o => o.EntityType == typeof(ClientMovie).FullName, TestContext.Current.CancellationToken);
+
+        removed.Should().Be(2);
+        this.context.DatasyncOperationsQueue.AsNoTracking().Should().ContainSingle(o => o.ItemId == entity3.Id);
+        this.context.Movies.AsNoTracking().Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_DetachesTrackedOperations_AndLeavesUnsavedEntityEditsUntouched()
+    {
+        ClientMovie movie1 = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        ClientMovie movie2 = new(TestData.Movies.Dune) { Id = Guid.NewGuid().ToString("N") };
+        this.context.Movies.AddRange(movie1, movie2);
+        this.context.SaveChanges();
+
+        // Load both operations into ChangeTracker so they are tracked.
+        List<DatasyncOperation> trackedOps = await this.context.DatasyncOperationsQueue.ToListAsync(TestContext.Current.CancellationToken);
+        DatasyncOperation opToDiscard = trackedOps.Single(o => o.ItemId == movie1.Id);
+        DatasyncOperation opToKeep = trackedOps.Single(o => o.ItemId == movie2.Id);
+
+        // Stage an unrelated unsaved entity addition.
+        ClientMovie unsavedMovie = new(TestData.Movies.DrNo) { Id = Guid.NewGuid().ToString("N") };
+        this.context.Movies.Add(unsavedMovie);
+
+        int removed = await queueManager.DiscardOperationsAsync(o => o.Id == opToDiscard.Id, TestContext.Current.CancellationToken);
+
+        removed.Should().Be(1);
+        this.context.Entry(opToDiscard).State.Should().Be(EntityState.Detached);
+        this.context.Entry(opToKeep).State.Should().Be(EntityState.Unchanged);
+        (await this.context.DatasyncOperationsQueue.FindAsync([opToDiscard.Id], TestContext.Current.CancellationToken)).Should().BeNull();
+        this.context.DatasyncOperationsQueue.Local.Should().ContainSingle(o => o.Id == opToKeep.Id);
+
+        // Unrelated unsaved change was neither flushed nor lost.
+        this.context.Entry(unsavedMovie).State.Should().Be(EntityState.Added);
+        (await this.context.Movies.AsNoTracking().CountAsync(TestContext.Current.CancellationToken)).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_WaitsForSynchronizationLock()
+    {
+        ClientMovie movie = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        this.context.Movies.Add(movie);
+        this.context.SaveChanges();
+
+        IDisposable heldLock = await LockManager.AcquireSynchronizationLockAsync(TestContext.Current.CancellationToken);
+        Task<int> discardTask;
+        try
+        {
+            discardTask = queueManager.DiscardOperationsAsync(o => o.ItemId == movie.Id, TestContext.Current.CancellationToken);
+            Task completed = await Task.WhenAny(discardTask, Task.Delay(100, TestContext.Current.CancellationToken));
+            completed.Should().NotBeSameAs(discardTask);
+        }
+        finally
+        {
+            heldLock.Dispose();
+        }
+
+        int removed = await discardTask;
+        removed.Should().Be(1);
+        this.context.DatasyncOperationsQueue.AsNoTracking().Should().BeEmpty();
     }
     #endregion
 }

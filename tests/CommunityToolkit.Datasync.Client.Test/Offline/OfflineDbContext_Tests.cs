@@ -7,7 +7,9 @@
 using CommunityToolkit.Datasync.Client.Offline;
 using CommunityToolkit.Datasync.Client.Offline.Models;
 using CommunityToolkit.Datasync.Client.Serialization;
+using CommunityToolkit.Datasync.Client.Test.Helpers;
 using CommunityToolkit.Datasync.Client.Test.Offline.Helpers;
+using CommunityToolkit.Datasync.Client.Threading;
 using CommunityToolkit.Datasync.TestCommon;
 using CommunityToolkit.Datasync.TestCommon.Databases;
 using CommunityToolkit.Datasync.TestCommon.Models;
@@ -1638,6 +1640,319 @@ public class OfflineDbContext_Tests : BaseTest
     }
 
     #endregion
+
+    #region DiscardOperationsAsync
+    [Fact]
+    public async Task DiscardOperationsAsync_NullPredicate_Throws()
+    {
+        Func<Task> act = async () => _ = await this.context.DiscardOperationsAsync(null!, TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<ArgumentNullException>();
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_DisposedContext_Throws()
+    {
+        this.context.Dispose();
+        Func<Task> act = async () => _ = await this.context.DiscardOperationsAsync(o => true, TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<ObjectDisposedException>();
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_ById_RemovesOnlyMatching_LeavesLocalEntity()
+    {
+        ClientMovie movie1 = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        ClientMovie movie2 = new(TestData.Movies.Dune) { Id = Guid.NewGuid().ToString("N") };
+        this.context.Movies.AddRange(movie1, movie2);
+        await this.context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        DatasyncOperation targetOp = await this.context.DatasyncOperationsQueue.SingleAsync(o => o.ItemId == movie1.Id, TestContext.Current.CancellationToken);
+
+        int removed = await this.context.DiscardOperationsAsync(o => o.Id == targetOp.Id, TestContext.Current.CancellationToken);
+
+        removed.Should().Be(1);
+        this.context.DatasyncOperationsQueue.AsNoTracking().Should().ContainSingle(o => o.ItemId == movie2.Id);
+        (await this.context.Movies.AsNoTracking().SingleOrDefaultAsync(m => m.Id == movie1.Id, TestContext.Current.CancellationToken)).Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task DiscardOperationsAsync_AfterRejectedPush_UnblocksPull(HttpStatusCode statusCode)
+    {
+        ClientMovie movie = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        this.context.Movies.Add(movie);
+        await this.context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        this.context.Handler.AddResponse(statusCode);
+        PushResult pushResult = await this.context.Movies.PushAsync(TestContext.Current.CancellationToken);
+        pushResult.IsSuccessful.Should().BeFalse();
+        pushResult.FailedRequests.Should().ContainSingle();
+        string failedOperationId = pushResult.FailedRequests.Keys.Single();
+
+        // While the failed operation remains queued, PullAsync refuses to run.
+        Func<Task> blockedPull = async () => _ = await this.context.Movies.PullAsync(TestContext.Current.CancellationToken);
+        await blockedPull.Should().ThrowAsync<DatasyncException>();
+
+        int discarded = await this.context.DiscardOperationsAsync(o => o.Id == failedOperationId, TestContext.Current.CancellationToken);
+        discarded.Should().Be(1);
+        this.context.DatasyncOperationsQueue.AsNoTracking().Should().BeEmpty();
+        (await this.context.Movies.AsNoTracking().SingleOrDefaultAsync(m => m.Id == movie.Id, TestContext.Current.CancellationToken)).Should().NotBeNull();
+
+        // Now PullAsync succeeds.
+        Page<ClientMovie> page = CreatePage(2, 2);
+        this.context.Handler.AddResponse(HttpStatusCode.OK, page);
+        PullResult pullResult = await this.context.Movies.PullAsync(TestContext.Current.CancellationToken);
+        pullResult.IsSuccessful.Should().BeTrue();
+        pullResult.Additions.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task DiscardOperationsAsync_SerializesWithInFlightPush()
+    {
+        await using SqliteConnection connection = CreateAndOpenConnection();
+        TaskCompletionSource requestStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource allowResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        ClientMovie movie = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        ClientMovie responseMovie = new(TestData.Movies.BlackPanther) { Id = movie.Id, UpdatedAt = DateTimeOffset.UtcNow, Version = Guid.NewGuid().ToString() };
+
+        await using TestDbContext pushContext = CreateContext(connection);
+        pushContext.Configurator = optionsBuilder =>
+        {
+            GatedHandler gatedHandler = new(requestStarted, allowResponse, () => GetResponse(DatasyncSerializer.Serialize(responseMovie), HttpStatusCode.Created));
+            HttpClient httpClient = new(gatedHandler) { BaseAddress = new Uri("https://test.zumo.net") };
+            optionsBuilder.UseHttpClient(httpClient);
+        };
+
+        pushContext.Movies.Add(movie);
+        await pushContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        Task<PushResult> pushTask = pushContext.Movies.PushAsync(TestContext.Current.CancellationToken);
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // Start DiscardOperationsAsync on a second context while push is holding the synchronization lock.
+        await using TestDbContext discardContext = CreateContext(connection);
+        Task<int> discardTask = discardContext.DiscardOperationsAsync(o => o.ItemId == movie.Id, TestContext.Current.CancellationToken);
+
+        Task winner = await Task.WhenAny(discardTask, Task.Delay(100, TestContext.Current.CancellationToken));
+        winner.Should().NotBeSameAs(discardTask);
+
+        // Release the in-flight push; push completes and removes the operation, then discard runs and finds 0 left.
+        allowResponse.SetResult();
+        PushResult pushResult = await pushTask;
+        pushResult.IsSuccessful.Should().BeTrue();
+        pushResult.CompletedOperations.Should().Be(1);
+
+        int discarded = await discardTask;
+        discarded.Should().Be(0);
+    }
+    #endregion
+
+    #region ResetDeltaTokenAsync
+    [Fact]
+    public async Task ResetDeltaTokenAsync_Untyped_DisposedContext_Throws()
+    {
+        this.context.Dispose();
+        Func<Task> act = async () => await this.context.ResetDeltaTokenAsync("abc", TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<ObjectDisposedException>();
+    }
+
+    [Theory]
+    [MemberData(nameof(ClientTestData.InvalidIds), MemberType = typeof(ClientTestData))]
+    public async Task ResetDeltaTokenAsync_Untyped_InvalidQueryId_Throws(string queryId)
+    {
+        Func<Task> act = async () => await this.context.ResetDeltaTokenAsync(queryId, TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_Untyped_MissingToken_IsNoop()
+    {
+        Func<Task> act = async () => await this.context.ResetDeltaTokenAsync("non-existent-token", TestContext.Current.CancellationToken);
+        await act.Should().NotThrowAsync();
+        this.context.DatasyncDeltaTokens.AsNoTracking().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_Untyped_RemovesToken_AndTriggersFullPull()
+    {
+        string tokenId = typeof(ClientMovie).FullName!;
+        DatasyncDeltaToken token = new() { Id = tokenId, Value = 1724444574291L };
+        this.context.DatasyncDeltaTokens.Add(token);
+        await this.context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // Stage an unrelated unsaved change to ensure ResetDeltaTokenAsync leaves it untouched.
+        ClientMovie unsavedMovie = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        this.context.Movies.Add(unsavedMovie);
+
+        await this.context.ResetDeltaTokenAsync(tokenId, TestContext.Current.CancellationToken);
+
+        this.context.Entry(token).State.Should().Be(EntityState.Detached);
+        (await this.context.DatasyncDeltaTokens.FindAsync([tokenId], TestContext.Current.CancellationToken)).Should().BeNull();
+        this.context.Entry(unsavedMovie).State.Should().Be(EntityState.Added);
+
+        // Remove the unsaved change before pulling so the pull isn't blocked by a queued add.
+        this.context.Entry(unsavedMovie).State = EntityState.Detached;
+
+        Page<ClientMovie> page = CreatePage(2, 2);
+        this.context.Handler.AddResponse(HttpStatusCode.OK, page);
+        PullResult pullResult = await this.context.Movies.PullAsync(TestContext.Current.CancellationToken);
+
+        pullResult.IsSuccessful.Should().BeTrue();
+        this.context.Handler.Requests.Should().ContainSingle();
+        this.context.Handler.Requests[0].RequestUri!.ToString().Should().Be("https://test.zumo.net/tables/movies?$orderby=updatedAt&$count=true");
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_Typed_DisposedContext_Throws()
+    {
+        this.context.Dispose();
+        Func<Task> act = async () => await this.context.ResetDeltaTokenAsync<ClientMovie>(cancellationToken: TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<ObjectDisposedException>();
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_Typed_NonSynchronizableEntity_Throws()
+    {
+        Func<Task> act1 = async () => await this.context.ResetDeltaTokenAsync<Entity1>(cancellationToken: TestContext.Current.CancellationToken);
+        Func<Task> act2 = async () => await this.context.ResetDeltaTokenAsync<Entity2>("abc", TestContext.Current.CancellationToken);
+
+        await act1.Should().ThrowAsync<DatasyncException>();
+        await act2.Should().ThrowAsync<DatasyncException>();
+    }
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData("###")]
+    [InlineData("bad query id")]
+    public async Task ResetDeltaTokenAsync_Typed_InvalidQueryId_Throws(string queryId)
+    {
+        Func<Task> act = async () => await this.context.ResetDeltaTokenAsync<ClientMovie>(queryId, TestContext.Current.CancellationToken);
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_Typed_DefaultUnfilteredQuery_RemovesToken_AndTriggersFullPull()
+    {
+        Page<ClientMovie> initialPage = CreatePage(2, 2);
+        this.context.Handler.AddResponse(HttpStatusCode.OK, initialPage);
+        PullResult firstPull = await this.context.Movies.PullAsync(TestContext.Current.CancellationToken);
+        firstPull.IsSuccessful.Should().BeTrue();
+
+        this.context.DatasyncDeltaTokens.AsNoTracking().Should().ContainSingle(t => t.Id == typeof(ClientMovie).FullName);
+
+        await this.context.ResetDeltaTokenAsync<ClientMovie>(cancellationToken: TestContext.Current.CancellationToken);
+
+        this.context.DatasyncDeltaTokens.AsNoTracking().Should().BeEmpty();
+        this.context.Movies.AsNoTracking().Should().HaveCount(2);
+
+        Page<ClientMovie> secondPage = CreatePage(1, 1);
+        this.context.Handler.AddResponse(HttpStatusCode.OK, secondPage);
+        PullResult secondPull = await this.context.Movies.PullAsync(TestContext.Current.CancellationToken);
+        secondPull.IsSuccessful.Should().BeTrue();
+
+        // No updatedAt gt filter on the second pull (local entities still exist so __includedeleted=true is expected).
+        this.context.Handler.Requests[1].RequestUri!.ToString().Should().Be("https://test.zumo.net/tables/movies?$orderby=updatedAt&$count=true&__includedeleted=true");
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_Typed_DefaultConfiguredQuery_RemovesHashedToken()
+    {
+        this.context.Configurator = optionsBuilder =>
+        {
+            optionsBuilder.Entity<ClientMovie>(cfg =>
+            {
+                cfg.Query.Where(x => x.Title.StartsWith("abc"));
+            });
+        };
+
+        Page<ClientMovie> initialPage = CreatePage(2, 2);
+        this.context.Handler.AddResponse(HttpStatusCode.OK, initialPage);
+        PullResult firstPull = await this.context.Movies.PullAsync(TestContext.Current.CancellationToken);
+        firstPull.IsSuccessful.Should().BeTrue();
+
+        this.context.DatasyncDeltaTokens.AsNoTracking().Should().ContainSingle(t => t.Id.StartsWith($"q-{typeof(ClientMovie).FullName}-"));
+
+        await this.context.ResetDeltaTokenAsync<ClientMovie>(cancellationToken: TestContext.Current.CancellationToken);
+
+        this.context.DatasyncDeltaTokens.AsNoTracking().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_Typed_NamedQuery_RemovesOnlyNamedToken_AndTriggersFullPull()
+    {
+        Page<ClientMovie> defaultPage = CreatePage(2, 2);
+        Page<ClientMovie> namedPage = CreatePage(2, 2);
+        this.context.Handler.AddResponse(HttpStatusCode.OK, defaultPage);
+        this.context.Handler.AddResponse(HttpStatusCode.OK, namedPage);
+
+        _ = await this.context.Movies.PullAsync(TestContext.Current.CancellationToken);
+        _ = await this.context.PullAsync(cfg =>
+        {
+            cfg.AddPullRequest<ClientMovie>(options =>
+            {
+                options.QueryId = "_abc";
+                options.Query.Where(x => x.Title.StartsWith("abc"));
+            });
+        }, TestContext.Current.CancellationToken);
+
+        string defaultTokenId = typeof(ClientMovie).FullName!;
+        string namedTokenId = $"q-{typeof(ClientMovie).FullName}-_abc";
+        this.context.DatasyncDeltaTokens.AsNoTracking().Select(t => t.Id).Should().BeEquivalentTo([defaultTokenId, namedTokenId]);
+
+        await this.context.ResetDeltaTokenAsync<ClientMovie>("_abc", TestContext.Current.CancellationToken);
+
+        this.context.DatasyncDeltaTokens.AsNoTracking().Should().ContainSingle(t => t.Id == defaultTokenId);
+
+        Page<ClientMovie> refreshedNamedPage = CreatePage(1, 1);
+        this.context.Handler.AddResponse(HttpStatusCode.OK, refreshedNamedPage);
+        PullResult secondNamedPull = await this.context.PullAsync(cfg =>
+        {
+            cfg.AddPullRequest<ClientMovie>(options =>
+            {
+                options.QueryId = "_abc";
+                options.Query.Where(x => x.Title.StartsWith("abc"));
+            });
+        }, TestContext.Current.CancellationToken);
+
+        secondNamedPull.IsSuccessful.Should().BeTrue();
+        this.context.Handler.Requests[2].RequestUri!.ToString().Should().Be("https://test.zumo.net/tables/movies?$filter=startswith%28title%2C%27abc%27%29&$orderby=updatedAt&$count=true&__includedeleted=true");
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_WaitsForSynchronizationLock()
+    {
+        string tokenId = typeof(ClientMovie).FullName!;
+        this.context.DatasyncDeltaTokens.Add(new DatasyncDeltaToken() { Id = tokenId, Value = 1724444574291L });
+        await this.context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        IDisposable heldLock = await LockManager.AcquireSynchronizationLockAsync(TestContext.Current.CancellationToken);
+        Task resetTask;
+        try
+        {
+            resetTask = this.context.ResetDeltaTokenAsync<ClientMovie>(cancellationToken: TestContext.Current.CancellationToken);
+            Task completed = await Task.WhenAny(resetTask, Task.Delay(100, TestContext.Current.CancellationToken));
+            completed.Should().NotBeSameAs(resetTask);
+        }
+        finally
+        {
+            heldLock.Dispose();
+        }
+
+        await resetTask;
+        this.context.DatasyncDeltaTokens.AsNoTracking().Should().BeEmpty();
+    }
+    #endregion
+
+    private sealed class GatedHandler(TaskCompletionSource requestStarted, TaskCompletionSource allowResponse, Func<HttpResponseMessage> responseFactory) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            _ = requestStarted.TrySetResult();
+            await allowResponse.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return responseFactory();
+        }
+    }
 
     public class NotOfflineDbContext : DbContext
     {

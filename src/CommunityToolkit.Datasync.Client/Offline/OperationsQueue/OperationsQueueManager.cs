@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
@@ -246,6 +247,49 @@ internal class OperationsQueueManager : IOperationsQueueManager
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Discards queued operations matching the provided predicate from the operations queue
+    /// without sending them to the remote service or modifying local entities.
+    /// </summary>
+    /// <param name="predicate">A predicate used to select the operations to discard.</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
+    /// <returns>The number of operations removed from the queue.</returns>
+    [SuppressMessage("Style", "IDE0305:Simplify collection initialization", Justification = "Readability")]
+    internal async Task<int> DiscardOperationsAsync(Expression<Func<DatasyncOperation, bool>> predicate, CancellationToken cancellationToken = default)
+    {
+        this._context.CheckDisposed();
+        ArgumentNullException.ThrowIfNull(predicate);
+
+        using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
+
+        List<EntityEntry<DatasyncOperation>> trackedEntries = ChangeTracker
+            .Entries<DatasyncOperation>()
+            .Where(e => e.State is EntityState.Unchanged or EntityState.Modified or EntityState.Deleted)
+            .ToList();
+
+        int deletedCount = await OperationsQueue.Where(predicate).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        if (deletedCount > 0 && trackedEntries.Count > 0)
+        {
+            // Reconcile the tracker even if cancellation is requested after the database delete.
+            List<string> trackedIds = trackedEntries.Select(e => e.Entity.Id).ToList();
+            List<string> remainingIds = await OperationsQueue
+                .Where(o => trackedIds.Contains(o.Id))
+                .Select(o => o.Id)
+                .ToListAsync(CancellationToken.None)
+                .ConfigureAwait(false);
+            HashSet<string> remaining = remainingIds.ToHashSet(StringComparer.Ordinal);
+            foreach (EntityEntry<DatasyncOperation> entry in trackedEntries)
+            {
+                if (!remaining.Contains(entry.Entity.Id))
+                {
+                    entry.State = EntityState.Detached;
+                }
+            }
+        }
+
+        return deletedCount;
     }
 
     /// <summary>

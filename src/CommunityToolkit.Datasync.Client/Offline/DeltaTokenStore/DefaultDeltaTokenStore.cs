@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for more information.
 
 using CommunityToolkit.Datasync.Client.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace CommunityToolkit.Datasync.Client.Offline.DeltaTokenStore;
 
@@ -35,10 +37,17 @@ internal class DefaultDeltaTokenStore(OfflineDbContext context) : IDeltaTokenSto
     public async Task ResetDeltaTokenAsync(string queryId, CancellationToken cancellationToken = default)
     {
         ValidateQueryId(queryId);
-        DatasyncDeltaToken? deltaToken = await context.DatasyncDeltaTokens.FindAsync([queryId], cancellationToken).ConfigureAwait(false);
-        if (deltaToken is not null)
+        _ = await context.DatasyncDeltaTokens
+            .Where(t => t.Id == queryId)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        foreach (EntityEntry<DatasyncDeltaToken> entry in context.ChangeTracker.Entries<DatasyncDeltaToken>().ToList())
         {
-            _ = context.DatasyncDeltaTokens.Remove(deltaToken);
+            if (string.Equals(entry.Entity.Id, queryId, StringComparison.Ordinal))
+            {
+                entry.State = EntityState.Detached;
+            }
         }
     }
 
@@ -73,7 +82,7 @@ internal class DefaultDeltaTokenStore(OfflineDbContext context) : IDeltaTokenSto
     /// </summary>
     /// <param name="queryId">The queryId to check.</param>
     /// <exception cref="ArgumentException">Thrown if the queryId is not valid.</exception>
-    private static void ValidateQueryId(string queryId)
+    internal static void ValidateQueryId(string queryId)
     {
         if (!EntityResolver.EntityIdIsValid(queryId))
         {

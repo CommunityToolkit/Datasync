@@ -6,6 +6,7 @@ using CommunityToolkit.Datasync.Client.Offline.DeltaTokenStore;
 using CommunityToolkit.Datasync.Client.Offline.Models;
 using CommunityToolkit.Datasync.Client.Offline.Operations;
 using CommunityToolkit.Datasync.Client.Offline.OperationsQueue;
+using CommunityToolkit.Datasync.Client.Query.Linq;
 using CommunityToolkit.Datasync.Client.Serialization;
 using CommunityToolkit.Datasync.Client.Threading;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +14,7 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using System.Diagnostics;
+using System.Linq.Expressions;
 using System.Text.Json;
 
 namespace CommunityToolkit.Datasync.Client.Offline;
@@ -326,6 +328,93 @@ public abstract partial class OfflineDbContext : DbContext
     /// <returns>The results of the push operation.</returns>
     public virtual Task<PushResult> PushAsync(IEnumerable<Type> entityTypes, PushOptions pushOptions, CancellationToken cancellationToken = default)
         => QueueManager.PushAsync(entityTypes, pushOptions, cancellationToken);
+
+    /// <summary>
+    ///     Discards queued operations matching the provided predicate from the operations queue without
+    ///     sending them to the remote service or modifying local entities.
+    /// </summary>
+    /// <remarks>
+    ///     This method acquires the synchronization lock so it will not interleave with an in-progress
+    ///     push or pull operation.  Unrelated unsaved changes in the <see cref="DbContext.ChangeTracker"/>
+    ///     are left untouched. Requires a provider that supports EF Core bulk deletes, such as SQLite.
+    /// </remarks>
+    /// <param name="predicate">A database-translatable predicate used to select queued operations to discard.</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
+    /// <returns>The number of queued operations removed.</returns>
+    public virtual Task<int> DiscardOperationsAsync(Expression<Func<DatasyncOperation, bool>> predicate, CancellationToken cancellationToken = default)
+        => QueueManager.DiscardOperationsAsync(predicate, cancellationToken);
+
+    /// <summary>
+    ///     Resets (removes) the stored delta-token for the specified query ID.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The <paramref name="queryId"/> must be the exact stored key in <see cref="DatasyncDeltaTokens"/>
+    ///         (for example, the full name of an entity type for a default unfiltered query, or
+    ///         <c>q-&lt;entityType&gt;-&lt;queryId&gt;</c> for a filtered or named query).  Prefer
+    ///         <see cref="ResetDeltaTokenAsync{TEntity}(string?, CancellationToken)"/> when resetting by
+    ///         entity type and optional named query ID.
+    ///     </para>
+    ///     <para>
+    ///         This method acquires the synchronization lock, leaves local entities and unrelated unsaved
+    ///         changes untouched, and is a no-op if no delta-token exists for the specified query ID.
+    ///     </para>
+    /// </remarks>
+    /// <param name="queryId">The exact stored query ID of the delta-token to reset.</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
+    /// <returns>A task that completes when the delta-token has been reset.</returns>
+    public virtual async Task ResetDeltaTokenAsync(string queryId, CancellationToken cancellationToken = default)
+    {
+        CheckDisposed();
+        DefaultDeltaTokenStore.ValidateQueryId(queryId);
+
+        using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
+        await DeltaTokenStore.ResetDeltaTokenAsync(queryId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     Resets (removes) the stored delta-token for the specified synchronizable entity type and optional named query ID.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         When <paramref name="queryId"/> is <c>null</c> or empty, the delta-token for the entity's default
+    ///         pull query (as configured in <see cref="OnDatasyncInitialization(DatasyncOfflineOptionsBuilder)"/>)
+    ///         is reset.  When <paramref name="queryId"/> is provided, the delta-token for the named pull query
+    ///         (<c>q-&lt;entityType&gt;-&lt;queryId&gt;</c>) is reset.
+    ///     </para>
+    ///     <para>
+    ///         This method acquires the synchronization lock, leaves local entities and unrelated unsaved
+    ///         changes untouched, and is a no-op if no matching delta-token exists.
+    ///     </para>
+    /// </remarks>
+    /// <typeparam name="TEntity">The synchronizable entity type.</typeparam>
+    /// <param name="queryId">The optional named query ID specified on a pull request, or <c>null</c> for the default query.</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
+    /// <returns>A task that completes when the delta-token has been reset.</returns>
+    public virtual Task ResetDeltaTokenAsync<TEntity>(string? queryId = null, CancellationToken cancellationToken = default) where TEntity : class
+    {
+        CheckDisposed();
+
+        Type entityType = typeof(TEntity);
+        if (QueueManager.GetSynchronizableEntityType(entityType.FullName ?? string.Empty) is null)
+        {
+            throw new DatasyncException($"The type '{entityType.Name}' is not synchronizable.");
+        }
+
+        string effectiveQueryId;
+        if (string.IsNullOrEmpty(queryId))
+        {
+            OfflineOptions offlineOptions = BuildDatasyncOfflineOptions();
+            QueryDescription defaultQuery = offlineOptions.GetQueryDescription(entityType);
+            effectiveQueryId = PullRequestBuilder.GetQueryIdFromQuery(string.Empty, entityType, defaultQuery);
+        }
+        else
+        {
+            effectiveQueryId = $"q-{entityType.FullName!}-{queryId}";
+        }
+
+        return ResetDeltaTokenAsync(effectiveQueryId, cancellationToken);
+    }
 
     /// <summary>
     ///     Saves all changes made in this context to the database.
