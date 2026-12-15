@@ -74,6 +74,16 @@ internal class OfflineOptions()
     }
 
     /// <summary>
+    /// Gets the configured query description for the entity type, or an empty query description if none was configured.
+    /// </summary>
+    /// <param name="entityType">The entity type.</param>
+    /// <returns>The <see cref="QueryDescription"/> for the entity type.</returns>
+    public QueryDescription GetQueryDescription(Type entityType)
+        => this._cache.TryGetValue(entityType, out EntityOptions? options) && options.QueryDescription is not null
+            ? options.QueryDescription
+            : new QueryDescription();
+
+    /// <summary>
     /// An internal structure for keeping the entity data.
     /// </summary>
     internal class EntityOptions

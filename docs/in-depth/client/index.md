@@ -173,7 +173,7 @@ You cannot (currently) configure an entity such that a property is not synchroni
 As each entity in the offline store is saved to the database, the changes are added to an operations queue.
 
 !!! tip
-    You can see what is in the operations queue by accessing the `DatasyncOperationsQueue` dataset on your context.  However, you should treat this data as read-only.
+    You can inspect what is in the operations queue by reading the `DatasyncOperationsQueue` dataset on your context.  Treat this dataset as read-only — to remove queued operations without sending them, use `DiscardOperationsAsync()` instead of modifying `DatasyncOperationsQueue` directly.
 
 You can push entities to the remote service using the `.PushAsync()` method:
 
@@ -262,6 +262,23 @@ public class CustomConflictResolver : IConflictResolver<Movie>
 
 Here, we copy the server value of the movie title to the client before returning so that the title is preserved.  Because the result is a merge of the client and server entities, we return `ConflictResolutionResult.Merged` so that the write is conditional on the server version we merged against.
 
+### Discarding queued operations
+
+Conflict resolvers only run for `409 Conflict` and `412 Precondition Failed` responses.  If the service rejects an operation with another `4xx` status code (for example, `400 Bad Request` or `403 Forbidden`), or if local changes should no longer be sent (for example, when a user loses access to a shared workspace), the operation remains in the queue and blocks subsequent `PullAsync()` calls for that table.
+
+Use `DiscardOperationsAsync()` to remove matching operations from the queue without sending them to the remote service:
+
+```csharp
+// After deciding these failures should not be retried:
+string[] idsToDiscard = pushResult.FailedRequests
+  .Where(request => request.Value.StatusCode is 400 or 403)
+  .Select(request => request.Key)
+  .ToArray();
+int discarded = await context.DiscardOperationsAsync(op => idsToDiscard.Contains(op.Id));
+```
+
+`DiscardOperationsAsync()` acquires the same synchronization lock as `PushAsync()` and `PullAsync()`, returns the number of removed operations, and leaves local entities and unrelated unsaved changes untouched.  It does not cancel an in-flight push, and your application remains responsible for deciding whether to keep, revert, or delete the corresponding local entity.
+
 ## Pulling data from the service
 
 As with push operations, there are many ways of pulling data from the service. For most situations, you can specify a single filter when configuring the datasync service in `OnDatasyncInitialization` and then use one of the following methods:
@@ -309,29 +326,48 @@ The first example uses the default options as established in the `OnDatasyncInit
 * The `Query` can be specified. By default, all entities in the table are pulled.
 * The `QueryId` is used to store the delta-token used in incremental sync.  It is generated if not provided.
 
+### Resetting delta-tokens
+
+To reset the incremental sync checkpoint for a table or named pull query (or clean up a delta-token for a named query that your application no longer uses), call `ResetDeltaTokenAsync()`:
+
+```csharp
+// Reset the default pull query delta-token for Movie
+await context.ResetDeltaTokenAsync<Movie>();
+
+// Reset the delta-token for a named pull query on Movie
+await context.ResetDeltaTokenAsync<Movie>("r-rated-movies");
+
+// Reset a delta-token by its exact stored ID in DatasyncDeltaTokens
+await context.ResetDeltaTokenAsync(storedTokenId);
+```
+
+`ResetDeltaTokenAsync()` acquires the synchronization lock, leaves local entities and unrelated unsaved changes untouched, and is a no-op if no matching token exists. The next pull for that query will run without its previous incremental checkpoint. Both reset and discard require a provider that supports EF Core bulk deletes, such as SQLite.
+
 ## Re-synchronizing all data
 
 To re-synchronize all the data in a table, you must:
 
-* Remove all pending operations from the operations queue.
-* Remove any delta-tokens in the delta-token store.
+* Discard all pending operations from the operations queue.
+* Reset the delta-token(s) for the table (and any named queries you use for that table).
 * Pull the new data from the remote service.
 
 The following code can be used as an example for this:
 
-    public async Task ResynchronizeAsync(AppDbContext context, Type entityType)
-    {
-      List<DatasyncOperation> pendingOperations = await context.DatasyncOperationsQueue.Where(x => x.EntityType == entityType.FullName!).ToListAsync();
-      context.RemoveRange(pendingOperations);
+```csharp
+public async Task ResynchronizeAsync<TEntity>(AppDbContext context) where TEntity : class
+{
+  string entityTypeName = typeof(TEntity).FullName!;
+  _ = await context.DiscardOperationsAsync(x => x.EntityType == entityTypeName);
+  await context.ResetDeltaTokenAsync<TEntity>();
 
-      List<DatasyncDeltaToken> deltaTokens = await context.DatasyncDeltaTokens.Where(x => x.Id.Contains(entityType.FullName!)).ToListAsync();
-      context.RemoveRange(deltaTokens);
+  PullResult pullResult = await context.PullAsync([ typeof(TEntity) ]);
+  if (!pullResult.IsSuccessful)
+  {
+    // Deal with any errors
+  }
+}
+```
 
-      await context.SaveChangesAsync();
+If you also use named filtered queries, reset their tokens with `ResetDeltaTokenAsync<TEntity>(queryId)`. For ad hoc queries with automatically generated IDs, pass the exact stored key to `ResetDeltaTokenAsync(string)`. An unfiltered pull uses the entity type's full name as its key, even if a query ID was specified.
 
-      PullResult pullResult = await context.PullAsync([ entityType ]);
-      if (!pullResult.IsSuccessful) 
-      {
-        // Deal with any errors
-      }
-    }
+Pulling again does not remove records that were never uploaded or that no longer match your query. If you need to rebuild the local table, clear its entities before pulling and save those local deletions with `addToQueue: false` so they are not sent to the server. Pause background synchronization while running these steps as one workflow.

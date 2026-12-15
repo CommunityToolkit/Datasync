@@ -5,6 +5,9 @@
 using CommunityToolkit.Datasync.Client.Offline;
 using CommunityToolkit.Datasync.Client.Test.Helpers;
 using CommunityToolkit.Datasync.Client.Test.Offline.Helpers;
+using CommunityToolkit.Datasync.TestCommon.Databases;
+using Microsoft.EntityFrameworkCore;
+using TestData = CommunityToolkit.Datasync.TestCommon.TestData;
 
 namespace CommunityToolkit.Datasync.Client.Test.Offline;
 
@@ -65,6 +68,37 @@ public class DefaultDeltaTokenStore_Tests : BaseTest
         };
         await act.Should().NotThrowAsync();
         this.context.DatasyncDeltaTokens.ToList().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ResetDeltaTokenAsync_PersistsImmediately_AndDetachesTrackedToken()
+    {
+        DateTimeOffset expected = DateTimeOffset.UtcNow;
+        DatasyncDeltaToken token = new() { Id = "abc", Value = expected.ToUnixTimeMilliseconds() };
+        this.context.DatasyncDeltaTokens.Add(token);
+        this.context.SaveChanges();
+
+        // Ensure the token is tracked and stage an unrelated unsaved entity change.
+        (await this.context.DatasyncDeltaTokens.FindAsync(["abc"], TestContext.Current.CancellationToken)).Should().NotBeNull();
+        ClientMovie unsavedMovie = new(TestData.Movies.BlackPanther) { Id = Guid.NewGuid().ToString("N") };
+        this.context.Movies.Add(unsavedMovie);
+
+        await DeltaTokenStore.ResetDeltaTokenAsync("abc", TestContext.Current.CancellationToken);
+
+        this.context.Entry(token).State.Should().Be(EntityState.Detached);
+        this.context.DatasyncDeltaTokens.Local.Should().BeEmpty();
+        (await this.context.DatasyncDeltaTokens.FindAsync(["abc"], TestContext.Current.CancellationToken)).Should().BeNull();
+        (await this.context.DatasyncDeltaTokens.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken)).Should().BeEmpty();
+        this.context.Entry(unsavedMovie).State.Should().Be(EntityState.Added);
+        (await this.context.Movies.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(ClientTestData.InvalidIds), MemberType = typeof(ClientTestData))]
+    public async Task ResetDeltaTokenAsync_Throws_InvalidId(string queryId)
+    {
+        Func<Task> act = async () => await DeltaTokenStore.ResetDeltaTokenAsync(queryId);
+        await act.Should().ThrowAsync<ArgumentException>();
     }
 
     [Fact]
