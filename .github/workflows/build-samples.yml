@@ -3,10 +3,10 @@ name: Build Samples
 on:
   push:
     branches: [ main ]
-    paths: [ 'samples/**', '.github/workflows/build-samples*.yml' ]
+    paths: [ 'samples/**', 'global.json', '.github/workflows/build-samples*.yml' ]
   pull_request:
     branches: [ main ]
-    paths: [ 'samples/**', '.github/workflows/build-samples*.yml' ]
+    paths: [ 'samples/**', 'global.json', '.github/workflows/build-samples*.yml' ]
   workflow_dispatch:
 
 permissions:

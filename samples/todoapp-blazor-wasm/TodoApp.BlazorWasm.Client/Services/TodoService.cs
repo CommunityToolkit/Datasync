@@ -84,15 +84,16 @@ public class TodoService(DatasyncServiceClient<TodoItemDto> todoClient) : ITodoS
     /// </returns>
     /// <remarks>
     /// <para>
-    /// This method creates a new <see cref="TodoItemDto"/> with an automatically generated
-    /// GUID identifier, sets the title to the provided value, and initializes the
+    /// This method creates a new <see cref="TodoItemDto"/> with the provided title, leaves
+    /// server-managed metadata (<see cref="DatasyncDto.Id"/>, <see cref="DatasyncDto.UpdatedAt"/>,
+    /// and <see cref="DatasyncDto.Version"/>) unset (<c>null</c>), and initializes the
     /// <see cref="TodoItemDto.Completed"/> property to <c>false</c>.
     /// </para>
     /// <para>
     /// The method sends the new item to the server via the datasync client's 
     /// <see cref="IDatasyncServiceClientExtensions.AddAsync{TEntity}(IDatasyncServiceClient{TEntity}, TEntity, CancellationToken)"/>
-    /// method. Upon successful creation, the server returns the persisted item with updated
-    /// timestamps and version information.
+    /// method. Upon successful creation, the server assigns the identifier, timestamps, and
+    /// version information and returns the persisted item.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException">

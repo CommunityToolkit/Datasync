@@ -37,7 +37,7 @@
                             <label @ondblclick="() => StartEditing(item.Id)">@item.Title</label>
                             <button class="destroy" @onclick="() => DeleteTodo(item.Id)"></button>
                         </div>
-                        @if (editingTodoId == item.Id)
+                        @if (editingTodoId is not null && editingTodoId == item.Id)
                         {
                             <input class="edit" 
                                    @bind="editingTitle" 
@@ -160,8 +160,13 @@
         await UpdateTodo(item);
     }
     
-    private async Task DeleteTodo(string id)
+    private async Task DeleteTodo(string? id)
     {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
         try
         {
             await TodoService.DeleteTodoItemAsync(id);
@@ -197,7 +202,10 @@
             var completedItems = todoItems.Where(t => t.Completed).ToList();
             foreach (var item in completedItems)
             {
-                await TodoService.DeleteTodoItemAsync(item.Id);
+                if (!string.IsNullOrWhiteSpace(item.Id))
+                {
+                    await TodoService.DeleteTodoItemAsync(item.Id);
+                }
             }
             todoItems.RemoveAll(t => t.Completed);
             UpdateAllCompletedState();
@@ -208,10 +216,20 @@
         }
     }
     
-    private async Task StartEditing(string id)
+    private async Task StartEditing(string? id)
     {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        var item = todoItems.FirstOrDefault(t => t.Id == id);
+        if (item is null)
+        {
+            return;
+        }
+
         editingTodoId = id;
-        var item = todoItems.First(t => t.Id == id);
         editingTitle = item.Title;
         
         await Task.Delay(1); // Allow DOM to update
