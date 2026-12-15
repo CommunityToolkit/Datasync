@@ -278,7 +278,7 @@ In the [next tutorial](./part-3.md), we'll take a final look at the online clien
 [6]: https://dotnet.microsoft.com/apps/maui
 [7]: https://platform.uno/
 [8]: https://learn.microsoft.com/windows/apps/winui/winui3/
-[9]: https://wpf-tutorial.com/
+[9]: https://learn.microsoft.com/dotnet/desktop/wpf/overview/
 [todoapp]: https://github.com/CommunityToolkit/Datasync/tree/main/samples/todoapp-tutorial
 [jwt]: https://dev.to/jaypmedia/jwt-explained-in-4-minutes-with-visuals-g3n
 [OAuth2]: https://www.microsoft.com/en-us/security/business/security-101/what-is-oauth

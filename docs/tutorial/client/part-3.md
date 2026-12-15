@@ -178,6 +178,6 @@ In the next tutorial, we move onto offline operations.
 [6]: https://dotnet.microsoft.com/apps/maui
 [7]: https://platform.uno/
 [8]: https://learn.microsoft.com/windows/apps/winui/winui3/
-[9]: https://wpf-tutorial.com/
+[9]: https://learn.microsoft.com/dotnet/desktop/wpf/overview/
 [Serilog]: https://serilog.net/
 [Serilog.HttpClient]: https://github.com/alirezavafi/serilog-httpclient
