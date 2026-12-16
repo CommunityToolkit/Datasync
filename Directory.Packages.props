@@ -4,8 +4,8 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <PropertyGroup>
-    <DotNetVersion>10.0.16</DotNetVersion>
-    <EFCoreVersion>10.0.16</EFCoreVersion>
+    <DotNetVersion>11.0.1</DotNetVersion>
+    <EFCoreVersion>11.0.1</EFCoreVersion>
     <TestContainersVersion>4.16.0</TestContainersVersion>
     <ODataVersion>8.4.4</ODataVersion>
   </PropertyGroup>
@@ -16,7 +16,8 @@
     <PackageVersion Include="LiteDB" Version="5.0.21" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="$(DotNetVersion)" />
     <PackageVersion Include="Microsoft.AspNetCore.OData" Version="9.5.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="$(DotNetVersion)" />
+    <!-- Held on 10.0.16 until the OpenAPI 3.x adapter migration (#646) -->
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.64.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="$(EFCoreVersion)" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Cosmos" Version="$(EFCoreVersion)" />
@@ -45,18 +46,7 @@
     <PackageVersion Include="MongoDB.Driver" Version="3.13.0" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />
     <PackageVersion Include="NSwag.AspNetCore" Version="14.7.1" />
-    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
-    <!--
-      Microsoft.EntityFrameworkCore.Sqlite floats a transitive dependency on
-      SQLitePCLRaw.bundle_e_sqlite3 2.1.11, which pulls in the deprecated
-      SQLitePCLRaw.lib.e_sqlite3 2.1.11 and has a known high-severity vulnerability
-      (NU1903, GHSA-2m69-gcr7-jv3q / CVE-2025-6965 - SQLite versions before 3.50.2
-      have a memory corruption issue). The SQLitePCLRaw 3.x line replaces
-      lib.e_sqlite3 entirely with SourceGear.sqlite3 (>= 3.50.2), so pin explicitly
-      to the patched 3.x release; CentralPackageTransitivePinningEnabled above
-      forces this version across all transitive references.
-    -->
-    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
     <PackageVersion Include="Swashbuckle.AspNetCore" Version="10.3.1" />
     <PackageVersion Include="System.Formats.Asn1" Version="$(DotNetVersion)" />
     <PackageVersion Include="System.Linq.Async" Version="7.0.1" />
