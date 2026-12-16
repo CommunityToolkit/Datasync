@@ -123,10 +123,14 @@ jobs:
         run: dotnet workload install ios --version 11.0.101.1
 
       - name: Restore iOS project
-        run: dotnet restore ${{ env.iOSProjectFile }}
+        run: dotnet restore ${{ env.iOSProjectFile }} -r iossimulator-arm64
 
       - name: Build iOS project
         run: >
           dotnet build ${{ env.iOSProjectFile }}
           --configuration ${{ env.DOTNET_CONFIGURATION }}
+          -r iossimulator-arm64
           --no-restore
+
+      - name: Smoke-test iOS startup
+        run: bash .github/scripts/smoke-test-ios.sh "$iOSProjectFile" "$DOTNET_CONFIGURATION"

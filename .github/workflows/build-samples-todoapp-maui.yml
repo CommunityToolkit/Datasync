@@ -91,11 +91,15 @@ jobs:
         run: dotnet workload install maui-ios --version 11.0.101.1
 
       - name: Restore MAUI project (iOS TFM only)
-        run: dotnet restore ${{ env.MauiProjectFile }} -p:TargetFramework=${{ env.iOSTargetFramework }}
+        run: dotnet restore ${{ env.MauiProjectFile }} -p:TargetFramework=${{ env.iOSTargetFramework }} -r iossimulator-arm64
 
       - name: Build MAUI project (iOS TFM only)
         run: >
           dotnet build ${{ env.MauiProjectFile }}
           -f ${{ env.iOSTargetFramework }}
           --configuration ${{ env.DOTNET_CONFIGURATION }}
+          -r iossimulator-arm64
           --no-restore
+
+      - name: Smoke-test iOS startup
+        run: bash .github/scripts/smoke-test-ios.sh "$MauiProjectFile" "$DOTNET_CONFIGURATION"
