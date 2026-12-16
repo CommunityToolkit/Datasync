@@ -42,10 +42,27 @@ public partial class MySerializerContext : JsonSerializerContext
 }
 ```
 
-Register it in `CreateMauiApp()` before any serialization occurs:
+Check the [MAUI Native AOT documentation](https://learn.microsoft.com/dotnet/maui/deployment/nativeaot) before enabling it. Review trim and AOT diagnostics and exercise both successful sync and conflict handling on the published app.
+
+Enumerations (enum) are transmitted as strings.  If you use an enum in any of your models, add `typeof(JsonStringEnumConverter<TEnum>)` to the `Converters` list, where `TEnum` is the enum type.  Repeat this for each enum you use.  For example, if one model uses `CategoryType` and another uses `CustomerType`:
+
+```csharp
+Converters = [
+    typeof(JsonStringEnumConverter<CategoryType>),
+    typeof(JsonStringEnumConverter<CustomerType>),
+    typeof(DateTimeConverter),
+    typeof(DateTimeOffsetConverter),
+    typeof(TimeOnlyConverter),
+    typeof(SpatialGeoJsonConverter)
+]
+```
+
+Add a `JsonSerializable` attribute for each entity stored in your `DbContext`, and register the context in `CreateMauiApp()` before any serialization occurs:
 
 ```csharp
 DatasyncSerializer.JsonSerializerOptions.TypeInfoResolver = MySerializerContext.Default;
 ```
 
-Check the [MAUI Native AOT documentation](https://learn.microsoft.com/dotnet/maui/deployment/nativeaot) before enabling it. Review trim and AOT diagnostics and exercise both successful sync and conflict handling on the published app.
+## Having problems?
+
+Unfortunately, the development team does not have much experience with releasing with Native AOT, so is of limited help.  While you can [add a discussion](https://github.com/CommunityToolkit/Datasync/discussions), you will probably get more assistance in the [MAUI](https://github.com/dotnet/maui) and [Entity Framework Core](https://github.com/dotnet/efcore) projects.
