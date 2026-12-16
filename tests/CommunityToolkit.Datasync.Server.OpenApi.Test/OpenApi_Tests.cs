@@ -5,10 +5,13 @@
 using CommunityToolkit.Datasync.Server.OpenApi.Test.Service;
 using CommunityToolkit.Datasync.TestCommon;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.OpenApi;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace CommunityToolkit.Datasync.Server.OpenApi.Test;
@@ -60,5 +63,33 @@ public class OpenApi_Tests
         }
 
         actualContent.Should().Be(expectedContent);
+    }
+
+    [Fact]
+    public async Task PreservesExplicitOpenApi31VersionConfiguration()
+    {
+        using IHost host = new HostBuilder().ConfigureWebHost(builder =>
+        {
+            builder
+                .UseTestServer()
+                .UseEnvironment("Test")
+                .UseContentRoot(AppContext.BaseDirectory)
+                .UseStartup<ServiceStartup>()
+                .ConfigureServices(services =>
+                {
+                    services.Configure<OpenApiOptions>("v1", options => options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1);
+                });
+        }).Build();
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        TestServer server = host.GetTestServer();
+        HttpClient client = server.CreateClient();
+        string actualContent = (await client.GetStringAsync("openapi/v1.json", TestContext.Current.CancellationToken)).NormalizeContent();
+
+        using JsonDocument doc = JsonDocument.Parse(actualContent);
+        doc.RootElement.GetProperty("openapi").GetString().Should().StartWith("3.1.");
+        doc.RootElement.GetProperty("paths").TryGetProperty("/tables/TodoItem", out _).Should().BeTrue();
+        doc.RootElement.GetProperty("components").GetProperty("schemas").TryGetProperty("TodoItem", out _).Should().BeTrue();
+        doc.RootElement.GetProperty("components").GetProperty("schemas").TryGetProperty("TodoItemPage", out _).Should().BeTrue();
     }
 }
