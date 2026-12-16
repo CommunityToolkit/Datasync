@@ -2,10 +2,10 @@ name: Build Templates
 
 on:
   push:
-    branches: [ main, '11.0.0' ]
+    branches: [ main ]
     paths: [ 'templates/**', 'src/**', 'Directory.Packages.props', 'global.json', 'tools/GetBuildVersion.psm1', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt', '.github/scripts/pack-candidate-packages.sh', '.github/scripts/smoke-test-template.sh' ]
   pull_request:
-    branches: [ main, '11.0.0' ]
+    branches: [ main ]
     paths: [ 'templates/**', 'src/**', 'Directory.Packages.props', 'global.json', 'tools/GetBuildVersion.psm1', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt', '.github/scripts/pack-candidate-packages.sh', '.github/scripts/smoke-test-template.sh' ]
   release:
     types: [ published ]
