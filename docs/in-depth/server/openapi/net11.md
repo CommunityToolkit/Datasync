@@ -23,7 +23,7 @@ The document is served at `/openapi/v1.json`. Table controllers are discovered w
 
 Datasync adds entity and page schemas, OData query parameters, and conditional request headers. It fills in missing operation summaries and IDs such as `TodoItem_Query`, which client generators can use to name methods. Existing operation metadata takes precedence.
 
-If you configure MVC and OpenAPI separately, use `AddControllers(options => options.AddDatasyncApiExplorer())` and `AddOpenApi(options => options.AddDatasyncTransformers())`.
+Register the Datasync transformer once per document. If you need ASP.NET Core to read your app's own XML documentation comments, reference `Microsoft.AspNetCore.OpenApi` directly and call `AddOpenApi(options => options.AddDatasyncTransformers())` from your app instead of `AddDatasyncOpenApi()`. Enable table discovery separately with `AddControllers(options => options.AddDatasyncApiExplorer())`.
 
 ## Choose an output version
 

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
+using System.Reflection;
 
 namespace CommunityToolkit.Datasync.Server.OpenApi;
 
@@ -19,46 +20,36 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
     public async Task TransformAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
     {
         // Determine if this operation is in scope.
-        if (!IsDatasyncController(context))
+        if (!IsDatasyncController(context) || context.Description.ActionDescriptor is not ControllerActionDescriptor descriptor)
         {
             return;
         }
 
-        // Ensure the operation is set up for modification.
-        operation.Parameters ??= [];
-
-        _ = context.Description.ActionDescriptor.RouteValues.TryGetValue("action", out string? actionName);
-        if (actionName?.StartsWith("Create", StringComparison.InvariantCultureIgnoreCase) == true)
+        // Only transform TableController actions and their overrides, not custom actions with similar names.
+        MethodInfo action = descriptor.MethodInfo.GetBaseDefinition();
+        if (action.DeclaringType?.IsGenericType != true || action.DeclaringType.GetGenericTypeDefinition() != typeof(TableController<>))
         {
-            await TransformCreateAsync(operation, context, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        if (actionName?.StartsWith("Delete", StringComparison.InvariantCultureIgnoreCase) == true)
+        switch (action.Name)
         {
-            await TransformDeleteAsync(operation, context, cancellationToken).ConfigureAwait(false);
-            return;
+            case nameof(TableController<>.CreateAsync):
+                await TransformCreateAsync(operation, context, cancellationToken).ConfigureAwait(false);
+                break;
+            case nameof(TableController<>.DeleteAsync):
+                await TransformDeleteAsync(operation, context, cancellationToken).ConfigureAwait(false);
+                break;
+            case nameof(TableController<>.QueryAsync):
+                await TransformQueryAsync(operation, context, cancellationToken).ConfigureAwait(false);
+                break;
+            case nameof(TableController<>.ReadAsync):
+                await TransformReadAsync(operation, context, cancellationToken).ConfigureAwait(false);
+                break;
+            case nameof(TableController<>.ReplaceAsync):
+                await TransformReplaceAsync(operation, context, cancellationToken).ConfigureAwait(false);
+                break;
         }
-
-        if (actionName?.StartsWith("Query", StringComparison.InvariantCultureIgnoreCase) == true)
-        {
-            await TransformQueryAsync(operation, context, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        if (actionName?.StartsWith("Read", StringComparison.InvariantCultureIgnoreCase) == true)
-        {
-            await TransformReadAsync(operation, context, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        if (actionName?.StartsWith("Replace", StringComparison.InvariantCultureIgnoreCase) == true)
-        {
-            await TransformReplaceAsync(operation, context, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        return;
     }
 
     /// <summary>

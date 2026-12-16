@@ -677,6 +677,18 @@
         }
       }
     },
+    "/tables/TodoItem/summary": {
+      "get": {
+        "tags": [
+          "TodoItem"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/tables/TodoItem": {
       "post": {
         "tags": [

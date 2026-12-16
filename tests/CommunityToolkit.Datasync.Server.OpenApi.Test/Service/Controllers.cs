@@ -54,6 +54,9 @@ public class TodoItemController : TableController<TodoItem>
     {
         Repository = new EntityTableRepository<TodoItem>(context);
     }
+
+    [HttpGet("summary")]
+    public IActionResult ReadSummary() => Ok();
 }
 
 [Route("tables/ignored")]
