@@ -16,11 +16,9 @@
     <!--
       Minimum OS versions. These are set explicitly (rather than relying on the Uno.Sdk defaults)
       so the targets are visible here and stay aligned with the other mobile samples (MAUI and
-      Avalonia): iOS 18.0 and Android 7.0 (API 24). Mac Catalyst uses the iOS-equivalent version
-      number (18.0 = macOS 15). See https://github.com/CommunityToolkit/Datasync/issues/628.
+      Avalonia): iOS 18.0 and Android 7.0 (API 24). See https://github.com/CommunityToolkit/Datasync/issues/628.
     -->
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">18.0</SupportedOSPlatformVersion>
-    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">18.0</SupportedOSPlatformVersion>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
 
     <!-- Package Publisher -->
@@ -29,17 +27,16 @@
     <Description>TodoApp.Uno powered by Uno Platform.</Description>
 
     <!--
-      UnoFeatures let's you quickly add and manage implicit package references based on the features you want to use.
+      UnoFeatures are used to quickly add and manage features enabled for your app.
       https://aka.platform.uno/singleproject-features
     -->
     <UnoFeatures>
       Hosting;
       Toolkit;
-      Lottie;
       Mvvm;
       Navigation;
+      Skia;
     </UnoFeatures>
-    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
 
     <!--
       IL trim analyzer runs during `dotnet build` on these TFMs (SDK marks them trimmable by
@@ -63,7 +60,7 @@
     <MSBuildWarningsAsMessages Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">$(MSBuildWarningsAsMessages);MT7156</MSBuildWarningsAsMessages>
 
     <!--
-      e_sqlite3 (bundled via SQLitePCLRaw.bundle_e_sqlite3, pinned for #492) exposes variadic
+      e_sqlite3 (bundled via SQLitePCLRaw.bundle_e_sqlite3 from EF Core SQLite) exposes variadic
       (varargs) native functions (sqlite3_config/sqlite3_db_config). The WebAssembly SDK's
       build-time native-interop check flags every fixed-arity P/Invoke overload SQLitePCLRaw
       ships to work around this (sqlite3_config_none, sqlite3_config_int, etc.) as WASM0001,
@@ -75,33 +72,9 @@
       docs/in-depth/client/advanced/blazor-wasm.md. See #543.
     -->
     <NoWarn Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'browserwasm'">$(NoWarn);WASM0001</NoWarn>
-
   </PropertyGroup>
-  <ItemGroup>
-    <None Remove="Assets\AddItem.png" />
-    <None Remove="Assets\LockScreenLogo.scale-200.png" />
-    <None Remove="Assets\RefreshItems.png" />
-    <None Remove="Assets\SplashScreen.scale-200.png" />
-    <None Remove="Assets\Square150x150Logo.scale-200.png" />
-    <None Remove="Assets\Square44x44Logo.scale-200.png" />
-    <None Remove="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" />
-    <None Remove="Assets\StoreLogo.png" />
-    <None Remove="Assets\Wide310x150Logo.scale-200.png" />
-    <None Remove="Views\TodoListPage.xaml" />
-  </ItemGroup>
-  <ItemGroup>
-    <UpToDateCheckInput Remove="Views\TodoListPage.xaml" />
-  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Datasync.Client" />
-    <!-- Force the SQLitePCLRaw 3.x line to resolve NU1903 (GHSA-2m69-gcr7-jv3q) floated by CommunityToolkit.Datasync.Client -> Microsoft.EntityFrameworkCore.Sqlite. See #492. -->
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
-    <PackageReference Include="System.IO.Packaging" />
   </ItemGroup>
-  <ItemGroup>
-    <Page Update="Views\TodoListPage.xaml">
-      <Generator>MSBuild:Compile</Generator>
-    </Page>
-  </ItemGroup>
-
 </Project>

@@ -14,7 +14,10 @@ The Uno Platform sample uses an in-memory Sqlite store for storing its data.  To
 * Select a target (in the top bar), then press F5 to run the application.
     * For Windows, select **TodoApp.Uno (WinAppSDK Packaged)**.
     * For macOS, Linux or Windows (Skia rendering), select the `net11.0-desktop` head.  This is the supported way to run the sample on macOS.
-    * For other platforms, select the correct emulator or simulator from the target selection drop-down.
+    * For Android or iOS, select an emulator or simulator from the target selection drop-down.
+    * For a browser, select **TodoApp.Uno (WebAssembly)**. In VS Code, open the `samples/todoapp/TodoApp.Uno` folder and use the **Uno Platform WebAssembly Debug (Chrome)** or **Uno Platform WebAssembly Debug (Edge)** launch configuration.
+
+To smoke-test the sample without a server, add a Todo, mark it complete, and refresh the list. The Todo should still be present and complete. Restart the app (or reload the browser page) to start with an empty list: SQLite runs in memory, and this sample does not demonstrate durable browser storage.
 
 If you bump into issues at this point, ensure you can properly develop and run Uno Platform applications for the desktop outside of the datasync service.
 
