@@ -181,22 +181,16 @@ Review the [EF Core 11 breaking changes](https://learn.microsoft.com/ef/core/wha
 
 * **`__jObject` removed and `System.Text.Json` serialization:** `EntityTableRepository<TEntity>` and `CosmosEntityTableData` do not use `__jObject` and already use `System.Text.Json` attributes, but custom code reading `__jObject` or relying on `Newtonsoft.Json` attributes must be updated.
 * **Async-only I/O:** `EntityTableRepository<TEntity>` already uses async EF APIs; convert any synchronous calls in your startup code, hooks, or tests to `*Async`.
-* **Projections evaluating to `undefined`:** EF Core 11 throws consistently on undefined projections; use `EF.Functions.IsDefined(...)` or `EF.Functions.CoalesceUndefined(...)` and test OData queries against older documents that omit optional properties.
+* **Projections evaluating to `undefined`:** Loading full entities succeeds when optional properties are omitted from stored JSON, but directly projecting an omitted property (nullable or non-nullable) throws `InvalidOperationException` in EF Core 11. Use `EF.Functions.IsDefined(...)` or `EF.Functions.CoalesceUndefined(...)` and test OData queries against older documents that omit optional properties.
 * **Illegal `id` character escaping (`/`, `\`, `?`, `#`):** Standard Datasync single-key models using `HasNoDiscriminator()` without those characters are unaffected. If you have legacy composite or discriminator-prefixed IDs containing them, see EF Core's `Microsoft.EntityFrameworkCore.EscapeIllegalCosmosIdCharacters` compatibility switch (note that it retains the legacy collision bug).
 * **`Discriminator` model name vs. `$type` JSON property & empty owned collections:** Stored documents continue to use `$type` unchanged; update any custom `EF.Property<string>(e, "$type")` lookups to `"Discriminator"`, and note that empty owned collections now materialize as empty rather than `null`.
 
-### What the emulator tests showed
-
-EF Core 11 read existing documents without modifying their raw JSON. Replacing a document, including the replacement used for a soft delete, removed fields outside the EF model. Updating the raw document with `CosmosClient` while retaining those fields preserved them. The tests also exercised stale ETags, partition-scoped reads, ordinary and synthesized IDs, and projections over missing properties. Loading the full entity succeeded when an optional field was absent, but directly projecting the missing field failed; `IsDefined` and `CoalesceUndefined` provided explicit handling.
-
 ### Staging verification checklist
 
-Datasync runs its EF Core 11 Cosmos DB NoSQL repository, controller, and compatibility suites in CI against the Linux-based [Azure Cosmos DB vNext emulator](https://learn.microsoft.com/azure/cosmos-db/emulator-linux) via Testcontainers (Gateway mode). The vNext emulator does **not** enforce Direct-mode connectivity, authentication/RBAC, composite/range/spatial indexes (custom index policies are accepted as no-ops), live service `id` character restrictions (`/`, `\`, `?`, `#`), or RU throttling, and does not cover Cosmos DB for MongoDB.
-
-Verify the following against a staging Azure Cosmos DB account populated with copies of real documents before production cutover:
+Even if you develop locally against the Cosmos vNext emulator, verify the following against a staging Azure Cosmos DB account populated with copies of real documents before production cutover:
 
 1. **Field preservation:** Diff raw Cosmos documents before and after Datasync `PUT` updates (and soft-delete `DELETE` when `EnableSoftDelete = true`) to confirm no unmapped fields were dropped.
-2. **Keys, partition keys, and IDs:** Verify lookups, updates, and deletes for existing single-key, composite-key, or discriminator-prefixed documents — especially any keys containing `/`, `\`, `?`, or `#` (which the vNext emulator may accept even though live Azure Cosmos DB rejects them).
+2. **Keys, partition keys, and IDs:** Verify lookups, updates, and deletes for existing single-key, composite-key, or discriminator-prefixed documents — especially any keys containing `/`, `\`, `?`, or `#` (which the vNext emulator may accept even though Azure Cosmos DB rejects them).
 3. **Indexing and queries:** Run representative OData `$filter`, `$orderby`, `$select`, `$skip`/`$top`, and delta-sync queries against older and newer documents; confirm composite indexes are actually enforced by Azure Cosmos DB and no `undefined`-projection or client-side evaluation errors occur.
 4. **ETags and concurrency:** Verify `_etag` (`EntityTag` / `IsETagConcurrency()`) updates on write and rejects stale `If-Match` headers with `412 Precondition Failed` (or `409 Conflict`).
 5. **Transport and auth:** Verify Direct mode (if used), Entra ID / RBAC or key authentication, and RU consumption under realistic load.
