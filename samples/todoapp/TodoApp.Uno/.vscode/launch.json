@@ -26,7 +26,7 @@
       "server": {
         "runtimeExecutable": "dotnet",
         "program": "run",
-        "args": ["--no-build","-f","net8.0-browserwasm","--launch-profile", "TodoApp.Uno (WebAssembly)"],
+        "args": ["--no-build","-f","net11.0-browserwasm","--launch-profile", "TodoApp.Uno (WebAssembly)"],
         "outputCapture": "std",
         "timeout": 30000,
         "cwd": "${workspaceFolder}/TodoApp.Uno"
@@ -41,7 +41,7 @@
       "request": "launch",
       "preLaunchTask": "build-desktop",
       // If you have changed target frameworks, make sure to update the program path.
-      "program": "${workspaceFolder}/TodoApp.Uno/bin/Debug/net8.0-desktop/TodoApp.Uno.dll",
+      "program": "${workspaceFolder}/TodoApp.Uno/bin/Debug/net11.0-desktop/TodoApp.Uno.dll",
       "args": [],
       "launchSettingsProfile": "TodoApp.Uno (Desktop)",
       "env": {

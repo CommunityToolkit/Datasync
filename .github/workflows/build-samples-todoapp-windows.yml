@@ -4,7 +4,7 @@ on:
   workflow_call:
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.101'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
   DOTNET_NOLOGO: true
   # Debug (not Release): this is a build-only compile sanity check, never published/shipped.
@@ -16,12 +16,12 @@ env:
   # specified explicitly - the CLI default of AnyCPU is not a valid configuration for this project.
   WinUI3ProjectFile: 'samples/todoapp/TodoApp.WinUI3/TodoApp.WinUI3.csproj'
   WpfProjectFile: 'samples/todoapp/TodoApp.WPF/TodoApp.WPF.csproj'
-  # TodoApp.MAUI.csproj targets net10.0-android;net10.0-ios, with net10.0-windows10.0.19041.0
+  # TodoApp.MAUI.csproj targets net11.0-android;net11.0-ios, with net11.0-windows10.0.19041.0
   # conditionally appended only when building on Windows. Android/iOS heads require separate
   # workloads and are built by build-samples-todoapp-maui.yml instead, so restore/build here is
   # explicitly scoped to the Windows TargetFramework only.
   MauiProjectFile: 'samples/todoapp/TodoApp.MAUI/TodoApp.MAUI.csproj'
-  MauiWindowsTargetFramework: 'net10.0-windows10.0.19041.0'
+  MauiWindowsTargetFramework: 'net11.0-windows10.0.19041.0'
 
 permissions:
   contents: read
@@ -37,6 +37,9 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
 
       - name: Restore WinUI3 project
         run: dotnet restore ${{ env.WinUI3ProjectFile }} -p:Platform=x64
@@ -58,7 +61,7 @@ jobs:
           --no-restore
 
       - name: Install MAUI Windows workload
-        run: dotnet workload install maui-windows
+        run: dotnet workload install maui-windows --version 11.0.101.1
 
       - name: Restore MAUI project (Windows TFM only)
         # NOTE: 'dotnet restore' has no -f|--framework option (-f means --force there, unlike
