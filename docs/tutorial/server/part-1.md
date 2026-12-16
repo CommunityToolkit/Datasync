@@ -250,7 +250,8 @@ To add further table controllers, you should:
 
 ## Generate an OpenApi document
 
-On .NET 11, you can also use [ASP.NET Core OpenAPI](../../in-depth/server/openapi/net11.md).
+!!! note "Recommended for .NET 11"
+    On .NET 11, use `CommunityToolkit.Datasync.Server.OpenApi` ([.NET 11.0 OpenAPI support](../../in-depth/server/openapi/net11.md)). `CommunityToolkit.Datasync.Server.Swashbuckle` and `CommunityToolkit.Datasync.Server.NSwag` are deprecated in Datasync 11.0.0, remain supported throughout 11.x, and are planned for removal in **12.0.0**.
 
 [OpenApi][17] (the proper name for what used to be called [Swagger][16]) and the associated [SwaggerUI][42] web interface are important test tools.  Used together, they allow you to view and use the REST endpoints directly from your web app.  The Datasync Community Toolkit supports [Swashbuckle][40] and [NSwag][41] - the two most popular OpenApi libraries.  I'm going to use [Swashbuckle][40] for this project. Start by adding the right packages:
 

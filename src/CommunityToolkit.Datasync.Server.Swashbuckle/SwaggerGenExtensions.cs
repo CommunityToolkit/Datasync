@@ -18,6 +18,7 @@ public static class SwaggerGenExtensions
     /// Adds the Datasync <see cref="IDocumentFilter"/> to the SwaggerGen pipeline.
     /// </summary>
     /// <param name="options">The <see cref="SwaggerGenOptions"/> representing the Swashbuckle configuration pipeline.</param>
+    [Obsolete("CommunityToolkit.Datasync.Server.Swashbuckle is deprecated in Datasync 11.0.0 and will be removed in 12.0.0. Migrate to CommunityToolkit.Datasync.Server.OpenApi.", error: false)]
     public static void AddDatasyncControllers(this SwaggerGenOptions options)
     {
         options.DocumentFilter<DatasyncDocumentFilter>(Assembly.GetCallingAssembly());

@@ -10,6 +10,7 @@ namespace CommunityToolkit.Datasync.Server.NSwag;
 /// <summary>
 /// NSwag Schema processor for the Community Datasync Toolkit.
 /// </summary>
+[Obsolete("CommunityToolkit.Datasync.Server.NSwag is deprecated in Datasync 11.0.0 and will be removed in 12.0.0. Migrate to CommunityToolkit.Datasync.Server.OpenApi.", error: false)]
 public class DatasyncSchemaProcessor : ISchemaProcessor
 {
     /// <summary>

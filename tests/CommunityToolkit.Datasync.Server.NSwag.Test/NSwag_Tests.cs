@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 #pragma warning disable SYSLIB1045 // Convert to 'GeneratedRegexAttribute'.
+#pragma warning disable CS0618 // Intentionally testing deprecated NSwag integration during 11.x support window.
 
 using CommunityToolkit.Datasync.Server.NSwag.Test.Service;
 using CommunityToolkit.Datasync.TestCommon;
@@ -104,6 +105,41 @@ public class NSwag_Tests
     {
         Action act = () => _ = DatasyncOperationProcessor.GetTableEntityType(sut);
         act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void PublicEntryPoints_AreMarkedObsolete_WithMigrationGuidance()
+    {
+        MethodInfo addDatasyncProcessor = typeof(OpenApiDatasyncExtensions).GetMethod(nameof(OpenApiDatasyncExtensions.AddDatasyncProcessor));
+        addDatasyncProcessor.Should().NotBeNull();
+
+        List<MemberInfo> entryPoints =
+        [
+            addDatasyncProcessor,
+            typeof(DatasyncOperationProcessor),
+            typeof(DatasyncSchemaProcessor)
+        ];
+
+        foreach (Type exportedType in typeof(DatasyncOperationProcessor).Assembly.GetExportedTypes())
+        {
+            if (exportedType.IsAbstract && exportedType.IsSealed)
+            {
+                entryPoints.AddRange(exportedType.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly));
+            }
+            else
+            {
+                entryPoints.Add(exportedType);
+            }
+        }
+
+        foreach (MemberInfo entryPoint in entryPoints.Distinct())
+        {
+            ObsoleteAttribute attribute = entryPoint.GetCustomAttribute<ObsoleteAttribute>();
+            attribute.Should().NotBeNull($"{entryPoint.Name} should be marked obsolete");
+            attribute.IsError.Should().BeFalse();
+            attribute.Message.Should().Contain("12.0.0");
+            attribute.Message.Should().Contain("CommunityToolkit.Datasync.Server.OpenApi");
+        }
     }
 
     class TC1 { }

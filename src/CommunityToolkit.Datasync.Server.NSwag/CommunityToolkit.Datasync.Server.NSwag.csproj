@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Provides necessary capabilities for supporting the Datasync server library when using NSwag for creating OpenAPI definitions.</Description>
+    <Description>[Deprecated] Provides necessary capabilities for supporting the Datasync server library when using NSwag for creating OpenAPI definitions. Deprecated in Datasync 11.0.0 and planned for removal in 12.0.0; migrate to CommunityToolkit.Datasync.Server.OpenApi.</Description>
   </PropertyGroup>
 
   <ItemGroup>

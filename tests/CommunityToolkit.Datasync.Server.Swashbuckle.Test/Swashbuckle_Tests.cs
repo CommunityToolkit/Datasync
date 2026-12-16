@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#pragma warning disable CS0618 // Intentionally testing deprecated Swashbuckle integration during 11.x support window.
+
 using AwesomeAssertions;
 using CommunityToolkit.Datasync.Server.Swashbuckle.Test.Service;
 using CommunityToolkit.Datasync.TestCommon;
@@ -128,6 +130,40 @@ public class Swashbuckle_Tests
         Assembly assembly = typeof(TestService.Controllers.InMemoryMovieController).Assembly;
         List<string> controllerNames = DatasyncDocumentFilter.GetAllTableControllers(assembly).Select(x => x.Name).ToList();
         controllerNames.Should().BeEquivalentTo(expected);
+    }
+
+    [Fact]
+    public void PublicEntryPoints_AreMarkedObsolete_WithMigrationGuidance()
+    {
+        MethodInfo addDatasyncControllers = typeof(SwaggerGenExtensions).GetMethod(nameof(SwaggerGenExtensions.AddDatasyncControllers));
+        addDatasyncControllers.Should().NotBeNull();
+
+        List<MemberInfo> entryPoints =
+        [
+            addDatasyncControllers,
+            typeof(DatasyncDocumentFilter)
+        ];
+
+        foreach (Type exportedType in typeof(DatasyncDocumentFilter).Assembly.GetExportedTypes())
+        {
+            if (exportedType.IsAbstract && exportedType.IsSealed)
+            {
+                entryPoints.AddRange(exportedType.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly));
+            }
+            else
+            {
+                entryPoints.Add(exportedType);
+            }
+        }
+
+        foreach (MemberInfo entryPoint in entryPoints.Distinct())
+        {
+            ObsoleteAttribute attribute = entryPoint.GetCustomAttribute<ObsoleteAttribute>();
+            attribute.Should().NotBeNull($"{entryPoint.Name} should be marked obsolete");
+            attribute.IsError.Should().BeFalse();
+            attribute.Message.Should().Contain("12.0.0");
+            attribute.Message.Should().Contain("CommunityToolkit.Datasync.Server.OpenApi");
+        }
     }
 
     class TC1 { }

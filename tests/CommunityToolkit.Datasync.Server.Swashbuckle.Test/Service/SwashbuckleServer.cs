@@ -57,7 +57,9 @@ internal class ServiceStartup
             optionsLifetime: ServiceLifetime.Singleton);
         services.AddDatasyncServices();
         services.AddControllers();
+#pragma warning disable CS0618 // Intentionally testing deprecated Swashbuckle integration during 11.x support window.
         services.AddSwaggerGen(options => options.AddDatasyncControllers());
+#pragma warning restore CS0618
     }
 
     public static void Configure(IApplicationBuilder builder)
