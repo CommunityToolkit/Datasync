@@ -1,6 +1,6 @@
 # TodoApp sample prerequisites
 
-The Datasync 11.0.0 samples target .NET 11. For .NET 10, use the corresponding 10.x release branch or tag and its sample instructions. To build from an unreleased 11.0.0 checkout, restore the package-based samples against packages built from that checkout; published 10.x packages are not a substitute. The server examples that reference source projects do not need this local feed.
+The Datasync 11.0.0 samples target .NET 11. For .NET 10, use the corresponding 10.x release branch or tag and its sample instructions.
 
 The validated toolchain for the 11.0.0 migration ([PR #655](https://github.com/CommunityToolkit/Datasync/pull/655)) was:
 

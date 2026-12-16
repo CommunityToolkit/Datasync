@@ -16,7 +16,8 @@ Datasync 11.0.0 targets `net11.0`. Move the applications that reference its serv
 | --- | --- |
 | [SQL Server or Azure SQL](in-depth/server/db/azuresql.md#net-110) | Check the actual database compatibility level and align EF's SQL generation setting. Add the SqlClient Azure extension if you use a built-in Entra authentication mode. |
 | [Azure Cosmos DB through EF Core](in-depth/server/db/cosmos.md#net-110) | **Do not deploy writes until you verify field preservation.** Updating existing documents can remove unmapped JSON fields. Check IDs, partition keys, ETags and query behavior. The [SDK-backed repository](in-depth/server/db/cosmos-sdk.md) does not use the EF provider. |
-| [SQLite](in-depth/server/db/sqlite.md#net-110) or an [offline client](in-depth/client/index.md#upgrade-an-existing-offline-database-to-net-11) | Back up the database, preserve pending writes and delta tokens, and test migrations, native loading and synchronization on every shipped architecture. |
+| [SQLite (server)](in-depth/server/db/sqlite.md#net-110) | Use `SQLitePCLRaw.*` 3.0.5 or later and remove earlier pins. SQLite is for testing only on the server. |
+| [SQLite (offline client)](in-depth/client/index.md#sqlite-native-bundles) | Check the native bundle, then [upgrade the existing database in place](in-depth/client/index.md#upgrade-an-existing-offline-database-to-net-11): back up, preserve pending writes and delta tokens, and test native loading on every shipped architecture. |
 | [PostgreSQL](in-depth/server/db/pgsql.md) | Use the matching Npgsql EF Core 11 provider. Datasync exercises PostgreSQL with Npgsql in its integration tests. |
 | [MySQL or MariaDB](in-depth/server/db/mysql.md) | Not validated for this release. Do not assume an older Pomelo release works with EF Core 11 or that a different provider is a tested replacement. |
 

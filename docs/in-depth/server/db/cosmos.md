@@ -90,10 +90,6 @@ These are not supported by the LINQ provider for Cosmos EF Core.  Using them res
 
     Before enabling writes in production, map every property that must survive updates in your EF model (or use `CosmosClient` directly via `context.Database.GetCosmosClient()` where raw JSON shape must be preserved), and diff raw documents before and after writes on a staging copy.
 
-### EF Core Cosmos vs. Cosmos SDK repository
-
-The EF Core 11 changes on this page apply only to `CommunityToolkit.Datasync.Server.EntityFrameworkCore` with `Microsoft.EntityFrameworkCore.Cosmos`. The direct SDK repository, `CommunityToolkit.Datasync.Server.CosmosDb` ([Cosmos (SDK)](./cosmos-sdk.md)), does not use EF Core and is not affected by EF Core 11 provider breaking changes.
-
 ### Other EF Core 11 Cosmos changes
 
 Review the [EF Core 11 breaking changes](https://learn.microsoft.com/ef/core/what-is-new/ef-core-11.0/breaking-changes) for full details and mitigations. Key items to check in your application:
