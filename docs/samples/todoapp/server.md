@@ -1,5 +1,7 @@
 # A sample datasync server
 
+See the [.NET 11 sample prerequisites](prerequisites.md).
+
 Our sample datasync server provides an "Azure Developer CLI" ready implementation of the TodoItems service required by our TodoApp client samples.  It uses Azure SQL as its backend.
 
 ## Deploying the sample datasync server

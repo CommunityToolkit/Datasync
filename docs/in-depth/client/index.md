@@ -1,9 +1,9 @@
 # Creating offline clients
 
-This guide shows you how to perform common scenarios using the Datasync Community Toolkit.  Use the client library in any .NET 10.x or later application, including AvaloniaUI, MAUI, Uno Platform, WinUI, and WPF applications.
+Datasync 11.0.0 targets .NET 11 (`net11.0`). Use Datasync 10.x if your client still targets .NET 10.
 
-!!! note "Blazor WASM and Blazor Hybrid"
-    The offline capabilities are known to have issues with Blazor WASM and Blazor Hybrid (since EF Core and SQLite do not work in those environments when running in the browser).  Use online-only operations in these environments.  For more information, see [our guide on Blazor WASM](./advanced/blazor-wasm.md)
+!!! note "Blazor WebAssembly"
+    Use [online operations](online.md) in the browser. [Offline SQLite is not supported on Blazor WASM](advanced/blazor-wasm.md).
 
 This guide primary deals with offline operations.  For online operations, see the [Online operations guide](./online.md).
 
@@ -26,14 +26,8 @@ Use the `OfflineDbContext` as the base for your offline storage:
         }
     }
 
-!!! note "Resolving the SQLitePCLRaw NuGet audit warning (NU1903)"
-    `OfflineDbContext` uses Entity Framework Core's SQLite provider for local storage, which transitively depends on an older version of `SQLitePCLRaw.bundle_e_sqlite3` that triggers a high-severity `NU1903` NuGet audit warning ([GHSA-2m69-gcr7-jv3q](https://github.com/advisories/GHSA-2m69-gcr7-jv3q)). If you see this warning in your own application, force the patched `SQLitePCLRaw` 3.x line by adding an explicit package reference to your client `.csproj` file:
-
-    ```xml
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
-    ```
-
-    See [issue #492](https://github.com/CommunityToolkit/Datasync/issues/492) for more details.
+!!! note "SQLite package versions"
+    The default EF Core 11 graph already brings SQLitePCLRaw 3.x. If you pinned the bundle to work around `NU1903` on Datasync 10.x, review the [SQLite migration guidance](../server/db/sqlite.md#net-110) before removing or changing that pin.
 
 !!! warning
     Sqlite stores DateTimeOffset using a second accuracy by default. We strongly recommend using [a ValueConverter](https://learn.microsoft.com/ef/core/modeling/value-conversions?tabs=data-annotations) to store date/time values.
@@ -371,3 +365,12 @@ public async Task ResynchronizeAsync<TEntity>(AppDbContext context) where TEntit
 If you also use named filtered queries, reset their tokens with `ResetDeltaTokenAsync<TEntity>(queryId)`. For ad hoc queries with automatically generated IDs, pass the exact stored key to `ResetDeltaTokenAsync(string)`. An unfiltered pull uses the entity type's full name as its key, even if a query ID was specified.
 
 Pulling again does not remove records that were never uploaded or that no longer match your query. If you need to rebuild the local table, clear its entities before pulling and save those local deletions with `addToQueue: false` so they are not sent to the server. Pause background synchronization while running these steps as one workflow.
+
+## Upgrade an existing offline database to .NET 11
+
+Upgrade a representative copy of an existing database in place before shipping:
+
+1. Stop writes and take a consistent SQLite backup (for example, use SQLite's backup API or close all connections before copying). Verify you can restore the backup. A copy of the main file alone can omit committed data still in the WAL.
+2. Preserve local data, pending writes (`DatasyncOperationsQueue`), and incremental pull checkpoints (`DatasyncDeltaTokens`). If practical, push pending operations before upgrading; do not discard queues or delete the database as a generic migration or rollback step.
+3. Apply your app's migrations to the copy and regenerate compiled models if you use them. `EnsureCreatedAsync()` is for initial creation, not upgrading an existing schema. Keep timestamp precision and converter formats compatible, or migrate stored values explicitly.
+4. Verify pending inserts, edits and deletes still push, incremental pulls resume, and conflicts are handled. Check resolved [SQLite bundles](../server/db/sqlite.md#net-110) and native loading on each shipped RID. Local library tests do not validate your schema, custom bundle, or devices.

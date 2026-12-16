@@ -1,5 +1,7 @@
 # TodoApp client for Blazor WebAssembly
 
+See the [.NET 11 sample prerequisites](prerequisites.md). The browser client uses online operations only.
+
 !!! info "Blazor usage"
     While the Datasync Community Toolkit doesn't require any specific client-side technologies, offline usage requires access to a SQLite database.  Blazor WebAssembly runs in the browser sandbox and does not have this access, so this sample demonstrates **online-only** usage of the datasync client instead of the offline synchronization pattern used by the other TodoApp samples.  See [online operations](../../in-depth/client/online.md) for more information on the online-only client, and [Blazor WASM support](../../in-depth/client/advanced/blazor-wasm.md) for the current limitations of using Blazor WASM with the Datasync Community Toolkit.
 

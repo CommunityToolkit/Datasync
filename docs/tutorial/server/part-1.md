@@ -55,6 +55,8 @@ Underneath, the server is a standard ASP.NET Core Web API following RESTful tech
 
 There is a [dotnet template][23] for getting started with your first server.  However, it's worth delving into how to create a datasync service from scratch.
 
+This tutorial uses .NET 11, EF Core 11 and Datasync 11.0.0. For an existing app, follow the [upgrade guide](../../upgrade-11.md). For a new server, you can also use the [server template](../../index.md#getting-started).
+
 ### It starts with a Web API project
 
 Yes, you can do this all in Visual Studio.  Create a solution, then create a C# Web API project.  I like starting my projects from the command line:
@@ -82,6 +84,7 @@ Add some NuGet packages to get started.  This project is going to be based on [S
 ```bash
 cd Sample.WebAPI
 dotnet add package Microsoft.EntityFrameworkCore.SqlServer
+dotnet add package Microsoft.EntityFrameworkCore.Design
 dotnet add package Microsoft.EntityFrameworkCore.Tools
 dotnet add package CommunityToolkit.Datasync.Server
 dotnet add package CommunityToolkit.Datasync.Server.EntityFrameworkCore
@@ -246,6 +249,8 @@ To add further table controllers, you should:
 * Create a table controller based on `TableController<TEntity>` with a unique route.
 
 ## Generate an OpenApi document
+
+On .NET 11, you can also use [ASP.NET Core OpenAPI](../../in-depth/server/openapi/net11.md).
 
 [OpenApi][17] (the proper name for what used to be called [Swagger][16]) and the associated [SwaggerUI][42] web interface are important test tools.  Used together, they allow you to view and use the REST endpoints directly from your web app.  The Datasync Community Toolkit supports [Swashbuckle][40] and [NSwag][41] - the two most popular OpenApi libraries.  I'm going to use [Swashbuckle][40] for this project. Start by adding the right packages:
 

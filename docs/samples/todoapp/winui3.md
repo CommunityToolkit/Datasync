@@ -1,5 +1,7 @@
 # Todoapp client for WinUI3
 
+See the [.NET 11 sample prerequisites](prerequisites.md). Build on Windows with an explicit platform (for example, `-p:Platform=x64`).
+
 The WinUI3 sample has been tested on Windows 10 and Windows 11 in "packaged" runtimes.
 
 ## Run the application first

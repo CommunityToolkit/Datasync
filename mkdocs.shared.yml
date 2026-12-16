@@ -28,6 +28,9 @@ markdown_extensions:
 
 nav:
   - Getting started: index.md
+  - Releases:
+    - Upgrade to 11.0.0: upgrade-11.md
+    - 11.0.0 release notes: release-notes-11.md
   - Tutorial:
     - Server:
       - "The basics": tutorial/server/part-1.md
@@ -57,6 +60,7 @@ nav:
         - NSwag: in-depth/server/openapi/nswag.md
         - Swashbuckle: in-depth/server/openapi/swashbuckle.md
         - ".NET 10.x": in-depth/server/openapi/net10.md
+        - ".NET 11.0": in-depth/server/openapi/net11.md
     - Client:
       - The basics: in-depth/client/index.md
       - Authentication: in-depth/client/auth.md
@@ -66,10 +70,11 @@ nav:
         - "Blazor WASM support": in-depth/client/advanced/blazor-wasm.md
   - Samples:
       - Todo App:
+        - Prerequisites: samples/todoapp/prerequisites.md
         - The server: samples/todoapp/server.md
         - Avalonia: samples/todoapp/avalonia.md
         - "Blazor WASM": samples/todoapp/blazor-wasm.md
         - MAUI: samples/todoapp/maui.md
-        - "Uno Plaform": samples/todoapp/unoplatform.md
+        - "Uno Platform": samples/todoapp/unoplatform.md
         - WinUI3: samples/todoapp/winui3.md
         - WPF: samples/todoapp/wpf.md

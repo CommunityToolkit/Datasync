@@ -119,10 +119,21 @@ When constructing a query within a client, avoid the following:
 
 These are not supported by the query provider for Cosmos DB.  Using them will result in a client-side evaluation.  Client-side evaluations are not supported and will result in a `400 Bad Request` or `500 Internal Server Error`.
 
+## .NET 11.0
+
+`CommunityToolkit.Datasync.Server.CosmosDb` (`11.0.0`) connects directly to Azure Cosmos DB through `Microsoft.Azure.Cosmos` (`3.64.0` in this release) and does **not** use `Microsoft.EntityFrameworkCore.Cosmos`.
+
+* **Distinct from EF Core 11 Cosmos changes:** Because `CosmosTableRepository<TEntity>` does not use EF Core, EF Core 11 Cosmos provider changes — removal of `__jObject`, EF's serialization switch, EF's sync I/O removal, and EF's `Discriminator`/`$type` and ID-escaping changes — do **not** apply here. See [Cosmos (EF Core)](./cosmos.md#net-110) if you also run EF-backed Cosmos services.
+* **Packages and dependencies:** Retarget your server project to `net11.0` and update `CommunityToolkit.Datasync.Server` and `CommunityToolkit.Datasync.Server.CosmosDb` together to `11.0.0`. Keep ASP.NET Core OData on `9.x` and `Microsoft.OData.Core`, `Microsoft.OData.Edm`, and `Microsoft.Spatial` aligned on `8.4.x` (`8.4.4`; see [Upgrade from Datasync 10.x to 11.0.0](../../../upgrade-11.md)).
+* **Document replacement:** `CosmosTableRepository<TEntity>.ReplaceAsync` calls `Container.ReplaceItemAsync` with the incoming `TEntity` payload (replacing the stored document without reading/merging unknown fields). Because typed Datasync clients do not echo server-only properties, preserving extra JSON properties owned by other applications requires merging them from the stored document (for example, in a custom repository or `PreCommitHookAsync`) or keeping them in a separate document/container.
+* **Live CI coverage & staging checks:** Live Cosmos SDK tests are skipped in Datasync CI (they require `DATASYNC_COSMOS_CONNECTIONSTRING`). Validate composite indexes (`/updatedAt`, `/id`), partition-key parsing (`CosmosSharedTableOptions` / `CosmosSingleTableOptions`), `_etag` concurrency (`IfMatchEtag`), and representative OData queries on a staging container before rollout.
+
 ## Support and further information
 
-Azure Cosmos DB is supported in the `Microsoft.AspNetCore.Datasync.CosmosDb` NuGet package since v9.0.1. For more information, review the following links:
+Azure Cosmos DB is supported in the `CommunityToolkit.Datasync.Server.CosmosDb` NuGet package since v9.0.1. For more information, review the following links:
 
-* [Azure Cosmos DB .NET SDK](https://learn.microsoft.com/en-us/azure/cosmos-db/nosql/quickstart-dotnet) documentation.
+* [Upgrade from Datasync 10.x to 11.0.0](../../../upgrade-11.md)
+* [Cosmos (EF Core) .NET 11.0 notes](./cosmos.md#net-110)
+* [Azure Cosmos DB .NET SDK](https://learn.microsoft.com/azure/cosmos-db/nosql/quickstart-dotnet) documentation.
 * [Cosmos DB index policy](https://learn.microsoft.com/azure/cosmos-db/index-policy) documentation.
 * [Cosmos DB single container reference sample](https://github.com/CommunityToolkit/Datasync/tree/main/samples/datasync-server-cosmosdb-singlecontainer)

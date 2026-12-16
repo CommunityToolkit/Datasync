@@ -1,5 +1,7 @@
 # Todoapp client for WPF
 
+See the [.NET 11 sample prerequisites](prerequisites.md). Build the WPF client on Windows.
+
 We develop features via the WPF sample first (before porting or testing on other platforms).
 
 ## Run the application first
