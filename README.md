@@ -80,14 +80,18 @@ Run `dotnet test -?` to list all available options.
 
 ## Running Live Tests
 
-The majority of tests in the test suite provide [TestContainers](https://testcontainers.com/) so that the tests are run against real servers running inside containers.  However, some test suites have not been set up yet or do not work as expected.  For those services, you will need to provide a real service and configure environment variables before running `dotnet test`:
+The majority of tests in the test suite provide [TestContainers](https://testcontainers.com/) so that the tests are run against real servers running inside containers — including SQL Server, PostgreSQL, MongoDB (community), and the Linux-based Azure Cosmos DB vNext emulator (`linux/amd64` and `linux/arm64`) for the Cosmos DB NoSQL suites (EF Core and direct Cosmos SDK).
+
+To validate against a disposable live Azure Cosmos DB account instead of the local emulator (for example, to exercise Direct mode, authentication, composite-index enforcement, RU throttling, or Cosmos DB for MongoDB), configure the corresponding environment variable before running `dotnet test`:
 
 | Variable | Purpose |
 |----------|---------|
 | `ENABLE_SQL_LOGGING` | Set to `true` to log SQL statements during the tests. |
-| `COSMOS_CONNECTION_STRING` | Connection string for the Cosmos DB live tests. |
-| `DATASYNC_COSMOS_CONNECTIONSTRING` | Connection string for the Cosmos DB repository live tests. |
-| `MONGO_CONNECTION_STRING` | Connection string for the Cosmos DB for MongoDB live tests. |
+| `COSMOS_CONNECTION_STRING` | Optional connection string to run the EF Core Cosmos DB NoSQL suites against a disposable live Azure Cosmos DB account instead of the Testcontainers emulator. |
+| `DATASYNC_COSMOS_CONNECTIONSTRING` | Optional connection string to run the direct Cosmos SDK repository tests against a disposable live Azure Cosmos DB account instead of the Testcontainers emulator. |
+| `MONGO_CONNECTION_STRING` | Connection string for the Cosmos DB for MongoDB live tests (not supported by the vNext emulator). |
+
+Use disposable accounts only. The EF repository and controller suites reset data in `unittests/Movies`. The EF compatibility suite and direct SDK suites create and delete their own databases, so their live accounts must allow key-based metadata writes and have enough throughput quota for the test containers.
 
 ```sh
 export COSMOS_CONNECTION_STRING="{insert your connection string here}"

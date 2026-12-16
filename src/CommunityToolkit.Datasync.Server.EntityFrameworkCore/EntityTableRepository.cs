@@ -144,6 +144,11 @@ public class EntityTableRepository<TEntity> : IRepository<TEntity> where TEntity
             }
 
             UpdateManagedProperties(entity);
+            if (!this.shouldUpdateVersion && entity is CosmosEntityTableData cosmosEntity)
+            {
+                cosmosEntity.EntityTag = string.Empty;
+            }
+
             _ = DataSet.Add(entity);
             _ = await Context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);

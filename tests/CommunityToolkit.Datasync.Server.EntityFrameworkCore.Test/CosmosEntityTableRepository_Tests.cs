@@ -4,15 +4,14 @@
 
 using CommunityToolkit.Datasync.TestCommon;
 using CommunityToolkit.Datasync.TestCommon.Databases;
+using CommunityToolkit.Datasync.TestCommon.Fixtures;
 using Microsoft.EntityFrameworkCore;
-
-#pragma warning disable CS9113 // Parameter is unread.
 
 namespace CommunityToolkit.Datasync.Server.EntityFrameworkCore.Test;
 
 [ExcludeFromCodeCoverage]
 [Collection("LiveTestsCollection")]
-public class CosmosEntityTableRepository_Tests(DatabaseFixture fixture, ITestOutputHelper output) : RepositoryTests<CosmosEntityMovie>(), IAsyncLifetime
+public class CosmosEntityTableRepository_Tests(CosmosDatabaseFixture fixture, ITestOutputHelper output) : RepositoryTests<CosmosEntityMovie>(), IClassFixture<CosmosDatabaseFixture>, IAsyncLifetime
 {
     #region Setup
     private readonly Random random = new();
@@ -20,11 +19,8 @@ public class CosmosEntityTableRepository_Tests(DatabaseFixture fixture, ITestOut
 
     public async ValueTask InitializeAsync()
     {
-        if (!string.IsNullOrEmpty(ConnectionStrings.CosmosDb))
-        {
-            Context = await CosmosDbContext.CreateContextAsync(ConnectionStrings.CosmosDb, output);
-            this.movies = await Context.Movies.AsNoTracking().ToListAsync();
-        }
+        Context = await CosmosDbContext.CreateContextAsync(fixture, output);
+        this.movies = await Context.Movies.AsNoTracking().ToListAsync();
     }
 
     public async ValueTask DisposeAsync()
@@ -37,7 +33,7 @@ public class CosmosEntityTableRepository_Tests(DatabaseFixture fixture, ITestOut
 
     private CosmosDbContext Context { get; set; }
 
-    protected override bool CanRunLiveTests() => !string.IsNullOrEmpty(ConnectionStrings.CosmosDb);
+    protected override bool CanRunLiveTests() => true;
 
     protected override async Task<CosmosEntityMovie> GetEntityAsync(string id)
         => await Context.Movies.AsNoTracking().SingleOrDefaultAsync(m => m.Id == id);

@@ -4,7 +4,7 @@ Datasync 11.0.0 moves the client, server, samples and server template to .NET 11
 
 ## Changes to review before rollout
 
-- **Cosmos EF Core:** [Writes (`PUT` and soft-delete `DELETE`) can remove unmapped JSON fields](in-depth/server/db/cosmos.md#net-110). Live Cosmos DB tests (EF Core, SDK, and Cosmos MongoDB) are skipped in CI, so validate documents on a staging Cosmos account before enabling writes. The direct Cosmos SDK repository is not affected by EF serialization changes.
+- **Cosmos EF Core:** [Writes (`PUT` and soft-delete `DELETE`) can remove unmapped JSON fields](in-depth/server/db/cosmos.md#net-110). The Cosmos DB NoSQL suites (EF Core and direct SDK) run in CI against the Linux-based Azure Cosmos DB vNext emulator via Testcontainers; because the emulator does not enforce authentication, Direct mode, composite indexes, illegal `id` character validation, RU throttling, or Cosmos DB for MongoDB, validate documents, indexes, and writes on a staging Azure Cosmos DB account before enabling writes in production. The direct Cosmos SDK repository is not affected by EF serialization changes.
 - **SQL Server and Azure SQL:** [EF defaults to SQL compatibility level 160 and SqlClient 7 splits out built-in Entra authentication](in-depth/server/db/azuresql.md#net-110). Check the database level, authentication and migrations separately.
 - **SQLite (server):** [The EF Core 11 SQLite provider requires `SQLitePCLRaw.*` 3.0.5 or later](in-depth/server/db/sqlite.md#net-110) — remove earlier pins. SQLite remains unsuitable for production Datasync servers.
 - **SQLite (offline clients):** [Check the native bundle and upgrade existing databases in place](in-depth/client/index.md#sqlite-native-bundles), preserving pending writes and delta tokens.
