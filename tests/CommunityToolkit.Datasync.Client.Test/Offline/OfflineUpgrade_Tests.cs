@@ -28,14 +28,8 @@ public class OfflineUpgrade_Tests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Offline", "Fixtures", "v10-offline.sqlite"), path);
             string connectionString = new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString();
             DbContextOptions<TestDbContext> options = new DbContextOptionsBuilder<TestDbContext>().UseSqlite(connectionString).Options;
-            await using TestDbContext context = new(options);
-
             DateTimeOffset initial = new(2025, 1, 15, 12, 0, 0, TimeSpan.Zero);
             DateTimeOffset latest = initial.AddMinutes(2);
-            (await context.DatasyncDeltaTokens.SingleAsync(token)).Value.Should().Be(initial.ToUnixTimeMilliseconds());
-            (await context.DatasyncOperationsQueue.SingleAsync(token)).ItemId.Should().Be("queued");
-            (await context.Movies.SingleAsync(x => x.Id == "pulled", token)).UpdatedAt.Should().Be(initial);
-
             ClientMovie pushed = new(TestCommon.TestData.Movies.BlackPanther)
             {
                 Id = "queued", UpdatedAt = initial.AddMinutes(1), Version = "pushed-version"
@@ -44,34 +38,61 @@ public class OfflineUpgrade_Tests
             {
                 Id = "pulled", UpdatedAt = latest, Version = "latest-version"
             };
-            context.Handler.AddResponse(HttpStatusCode.Created, pushed);
-            context.Handler.AddResponse(HttpStatusCode.OK, new Page<ClientMovie> { Items = [pulled] });
 
-            PushResult push = await context.Movies.PushAsync(token);
-            push.IsSuccessful.Should().BeTrue();
-            push.CompletedOperations.Should().Be(1);
-            (await context.DatasyncOperationsQueue.CountAsync(token)).Should().Be(0);
-            using HttpRequestMessage post = context.Handler.Requests.Single();
-            post.Method.Should().Be(HttpMethod.Post);
-            post.RequestUri.AbsolutePath.Should().Be("/tables/movies");
-            using JsonDocument payload = JsonDocument.Parse(await post.Content.ReadAsStringAsync(token));
-            payload.RootElement.GetProperty("id").GetString().Should().Be("queued");
-            (await context.Movies.AsNoTracking().SingleAsync(x => x.Id == "queued", token)).Version.Should().Be(pushed.Version);
+            await using (TestDbContext context = new(options))
+            {
+                (await context.Database.EnsureCreatedAsync(token)).Should().BeFalse();
+                (await context.DatasyncDeltaTokens.SingleAsync(token)).Value.Should().Be(initial.ToUnixTimeMilliseconds());
+                (await context.DatasyncOperationsQueue.SingleAsync(token)).ItemId.Should().Be("queued");
+                ClientMovie existing = await context.Movies.SingleAsync(x => x.Id == "pulled", token);
+                existing.UpdatedAt.Should().Be(initial);
+                existing.Version.Should().Be("initial");
+                existing.Title.Should().Be(TestCommon.TestData.Movies.BlackPanther.Title);
 
-            PullResult pull = await context.Movies.PullAsync(token);
-            pull.IsSuccessful.Should().BeTrue();
-            pull.Replacements.Should().Be(1);
-            using HttpRequestMessage get = context.Handler.Requests[1];
-            get.Method.Should().Be(HttpMethod.Get);
-            Dictionary<string, Microsoft.Extensions.Primitives.StringValues> query = QueryHelpers.ParseQuery(get.RequestUri.Query);
-            query["$filter"].ToString().Should().Be("(updatedAt gt cast(2025-01-15T12:00:00.000Z,Edm.DateTimeOffset))");
-            query["__includedeleted"].ToString().Should().Be("true");
-            (await context.DatasyncDeltaTokens.AsNoTracking().SingleAsync(token)).Value.Should().Be(latest.ToUnixTimeMilliseconds());
-            (await context.Movies.AsNoTracking().SingleAsync(x => x.Id == "pulled", token)).Version.Should().Be(pulled.Version);
+                context.Handler.AddResponse(HttpStatusCode.Created, pushed);
+                context.Handler.AddResponse(HttpStatusCode.OK, new Page<ClientMovie> { Items = [pulled] });
+
+                PushResult push = await context.Movies.PushAsync(token);
+                push.IsSuccessful.Should().BeTrue();
+                push.CompletedOperations.Should().Be(1);
+                (await context.DatasyncOperationsQueue.CountAsync(token)).Should().Be(0);
+                HttpRequestMessage post = context.Handler.Requests.Should().ContainSingle().Subject;
+                post.Method.Should().Be(HttpMethod.Post);
+                post.RequestUri.AbsolutePath.Should().Be("/tables/movies");
+                using JsonDocument payload = JsonDocument.Parse(await post.Content.ReadAsStringAsync(token));
+                payload.RootElement.GetProperty("id").GetString().Should().Be("queued");
+                ClientMovie pushedMovie = await context.Movies.AsNoTracking().SingleAsync(x => x.Id == "queued", token);
+                pushedMovie.Version.Should().Be(pushed.Version);
+                pushedMovie.UpdatedAt.Should().Be(pushed.UpdatedAt);
+
+                PullResult pull = await context.Movies.PullAsync(token);
+                pull.IsSuccessful.Should().BeTrue();
+                pull.Replacements.Should().Be(1);
+                context.Handler.Requests.Should().HaveCount(2);
+                HttpRequestMessage get = context.Handler.Requests[1];
+                get.Method.Should().Be(HttpMethod.Get);
+                Dictionary<string, Microsoft.Extensions.Primitives.StringValues> query = QueryHelpers.ParseQuery(get.RequestUri.Query);
+                query["$filter"].ToString().Should().Be("(updatedAt gt cast(2025-01-15T12:00:00.000Z,Edm.DateTimeOffset))");
+                query["__includedeleted"].ToString().Should().Be("true");
+                (await context.DatasyncDeltaTokens.AsNoTracking().SingleAsync(token)).Value.Should().Be(latest.ToUnixTimeMilliseconds());
+                (await context.Movies.AsNoTracking().SingleAsync(x => x.Id == "pulled", token)).Version.Should().Be(pulled.Version);
+            }
+
+            // Reopen the upgraded database in a fresh context to verify persisted state survives round-trip.
+            await using (TestDbContext reopened = new(options))
+            {
+                (await reopened.DatasyncOperationsQueue.CountAsync(token)).Should().Be(0);
+                (await reopened.DatasyncDeltaTokens.AsNoTracking().SingleAsync(token)).Value.Should().Be(latest.ToUnixTimeMilliseconds());
+                (await reopened.Movies.AsNoTracking().SingleAsync(x => x.Id == "queued", token)).Version.Should().Be(pushed.Version);
+                (await reopened.Movies.AsNoTracking().SingleAsync(x => x.Id == "pulled", token)).Version.Should().Be(pulled.Version);
+            }
         }
         finally
         {
-            directory.Delete(recursive: true);
+            if (directory.Exists)
+            {
+                directory.Delete(recursive: true);
+            }
         }
     }
 }
