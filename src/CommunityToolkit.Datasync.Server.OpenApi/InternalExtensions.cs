@@ -24,7 +24,7 @@ internal static class InternalExtensions
     {
         operation.RequestBody ??= new OpenApiRequestBody()
         { 
-            Content = new Dictionary<string, OpenApiMediaType>(),
+            Content = new Dictionary<string, IOpenApiMediaType>(),
             Description = "The entity to process.",
             Required = true
         };
@@ -79,7 +79,7 @@ internal static class InternalExtensions
         OpenApiResponse response = new()
         {
             Description = ReasonPhrases.GetReasonPhrase(statusCode),
-            Content = new Dictionary<string, OpenApiMediaType>
+            Content = new Dictionary<string, IOpenApiMediaType>
             {
                 [MediaTypeNames.Application.Json] = new OpenApiMediaType { Schema = schema }
             },

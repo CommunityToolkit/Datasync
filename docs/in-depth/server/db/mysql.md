@@ -1,9 +1,8 @@
 # MySQL
 
-MySQL is supported via the Entity Framework Core repository. Add the [`Pomelo.EntityFrameworkCore.Mysql`](https://www.nuget.org/packages/Pomelo.EntityFrameworkCore.MySql) driver to your project.
+Datasync does not validate MySQL or MariaDB with EF Core 11. The toolkit stopped testing MySQL in 10.0.0. The setup below describes the legacy model configuration; it is not an 11.0.0 support claim.
 
-!!! note
-    As of the v10.0.0 of the Datasync Library, we no longer test MySQL.  It **should** work, but we can not make any guarantees.  Open an issue if you find problems.
+If you maintain an existing deployment, check the [Pomelo compatibility matrix](https://github.com/PomeloFoundation/Pomelo.EntityFrameworkCore.MySql#compatibility) before upgrading. Do not use an older EF Core provider with EF Core 11. If your provider does not support EF Core 11, stay on a compatible stack or validate a different provider or repository independently, including migrations, SQL translation and concurrency. Datasync has not validated an alternative MySQL/MariaDB provider.
 
 ## Set up
 

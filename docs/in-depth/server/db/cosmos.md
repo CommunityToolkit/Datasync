@@ -81,15 +81,42 @@ When constructing a query within a client, avoid the following:
 * Accessing date/time components such as year, day, or month.
 * The use of DateOnly and TimeOnly types.
 
-These are not supported by the LINQ provider for Cosmos EF Core.  Using them will result in a client-side evaluation.  Client-side evaluations have the following effects:
+These are not supported by the LINQ provider for Cosmos EF Core.  Using them results in a client-side evaluation, which is not supported and returns a `400 Bad Request` or `500 Internal Server Error`.
 
-* In v8.x and earlier, client-side evaluations read the entire dataset into memory to construct the appropriate filter.  This causes performance problems.
-* In v9.x and later, client-side evaluations are not supported and will result in a `400 Bad Request` or `500 Internal Server Error`.
+## .NET 11.0
+
+!!! danger "Data loss warning: unmapped JSON fields are no longer preserved"
+    In EF Core 11, `Microsoft.EntityFrameworkCore.Cosmos` no longer round-trips unmapped JSON properties. Because Datasync's `EntityTableRepository<TEntity>.ReplaceAsync` loads an entity, applies changes, and calls `SaveChangesAsync()` on every `PUT` update and soft-delete `DELETE` (`EnableSoftDelete = true`), **any JSON fields not mapped in your EF Core model are permanently dropped** — including fields written by other applications. Rolling back application binaries does not restore dropped fields.
+
+    Before enabling writes in production, map every property that must survive updates in your EF model (or use `CosmosClient` directly via `context.Database.GetCosmosClient()` where raw JSON shape must be preserved), and diff raw documents before and after writes on a staging copy.
+
+### Other EF Core 11 Cosmos changes
+
+Review the [EF Core 11 breaking changes](https://learn.microsoft.com/ef/core/what-is-new/ef-core-11.0/breaking-changes) for full details and mitigations. Key items to check in your application:
+
+* **`__jObject` removed and `System.Text.Json` serialization:** `EntityTableRepository<TEntity>` and `CosmosEntityTableData` do not use `__jObject` and already use `System.Text.Json` attributes, but custom code reading `__jObject` or relying on `Newtonsoft.Json` attributes must be updated.
+* **Async-only I/O:** `EntityTableRepository<TEntity>` already uses async EF APIs; convert any synchronous calls in your startup code, hooks, or tests to `*Async`.
+* **Projections evaluating to `undefined`:** EF Core 11 throws consistently on undefined projections; use `EF.Functions.IsDefined(...)` or `EF.Functions.CoalesceUndefined(...)` and test OData queries against older documents that omit optional properties.
+* **Illegal `id` character escaping (`/`, `\`, `?`, `#`):** Standard Datasync single-key models using `HasNoDiscriminator()` without those characters are unaffected. If you have legacy composite or discriminator-prefixed IDs containing them, see EF Core's `Microsoft.EntityFrameworkCore.EscapeIllegalCosmosIdCharacters` compatibility switch (note that it retains the legacy collision bug).
+* **`Discriminator` model name vs. `$type` JSON property & empty owned collections:** Stored documents continue to use `$type` unchanged; update any custom `EF.Property<string>(e, "$type")` lookups to `"Discriminator"`, and note that empty owned collections now materialize as empty rather than `null`.
+
+### Staging verification checklist
+
+Verify the following against a staging Cosmos account populated with copies of real documents before production cutover:
+
+1. **Field preservation:** Diff raw Cosmos documents before and after Datasync `PUT` updates (and soft-delete `DELETE` when `EnableSoftDelete = true`) to confirm no unmapped fields were dropped.
+2. **Keys, partition keys, and IDs:** Verify lookups, updates, and deletes for existing single-key, composite-key, or discriminator-prefixed documents.
+3. **Indexing and queries:** Run representative OData `$filter`, `$orderby`, `$select`, `$skip`/`$top`, and delta-sync queries against older and newer documents; confirm composite indexes match and no `undefined`-projection or client-side evaluation errors occur.
+4. **ETags and concurrency:** Verify `_etag` (`EntityTag` / `IsETagConcurrency()`) updates on write and rejects stale `If-Match` headers with `412 Precondition Failed` (or `409 Conflict`).
 
 ## Support and further information
 
 Azure Cosmos DB is supported in the `Microsoft.AspNetCore.Datasync.EFCore` NuGet package since v5.0.11. For more information, review the following links:
 
+* [Upgrade from Datasync 10.x to 11.0.0](../../../upgrade-11.md)
+* [Cosmos (SDK) repository](./cosmos-sdk.md)
+* [EF Core 11 breaking changes](https://learn.microsoft.com/ef/core/what-is-new/ef-core-11.0/breaking-changes)
+* [.NET 11 compatibility changes](https://learn.microsoft.com/dotnet/core/compatibility/11)
 * [EF Core Azure Cosmos DB Provider](https://learn.microsoft.com/ef/core/providers/cosmos) documentation.
 * [Cosmos DB index policy](https://learn.microsoft.com/azure/cosmos-db/index-policy) documentation.
 * [Test Azure Cosmos DB Context](https://github.com/CommunityToolkit/Datasync/blob/main/tests/CommunityToolkit.Datasync.TestCommon/Databases/CosmosDb/CosmosDbContext.cs)

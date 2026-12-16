@@ -1,6 +1,6 @@
 # Swashbuckle support
 
-Follow the [basic instructions for Swashbuckle integration](https://learn.microsoft.com/en-us/aspnet/core/tutorials/getting-started-with-swashbuckle?view=aspnetcore-10.0&tabs=visual-studio), then modify as follows:
+Follow the [basic instructions for Swashbuckle integration](https://learn.microsoft.com/aspnet/core/tutorials/getting-started-with-swashbuckle), then modify as follows:
 
 1. Add packages to your project to support Swashbuckle.  The following packages are required:
 
@@ -15,7 +15,7 @@ Follow the [basic instructions for Swashbuckle integration](https://learn.micros
         });
 
     !!! tip
-        The `AddDatasyncControllers()` method takes an optional `Assembly` that corresponds to the assembly that contains your table controllers.  The `Assembly` parameter is only required if your table controllers are in a different project to the service.
+        `AddDatasyncControllers()` scans the calling assembly. If your table controllers live in another assembly, register `options.DocumentFilter<DatasyncDocumentFilter>(assembly)` directly.
 
 3. Enable the middleware for serving the generated JSON document and the Swagger UI, also in `Program.cs`:
 
@@ -29,4 +29,4 @@ Follow the [basic instructions for Swashbuckle integration](https://learn.micros
             });
         }
 
-With this configuration, browsing to the root of the web service allows you to browse the API.  The OpenAPI definition can then be imported into other services (such as Azure API Management).  For more information on configuring Swashbuckle, see [Get started with Swashbuckle and ASP.NET Core](https://learn.microsoft.com/aspnet/core/tutorials/getting-started-with-swashbuckle).
+With this configuration, browsing to the root of the web service allows you to browse the API.  The OpenAPI definition can then be imported into other services (such as Azure API Management).  On Datasync 11.0.0, `CommunityToolkit.Datasync.Server.Swashbuckle` builds on `Swashbuckle.AspNetCore` 11.x (`Microsoft.OpenApi` 3.x) and emits OpenAPI 3.0.4 by default.  For more information on configuring Swashbuckle, see [Get started with Swashbuckle and ASP.NET Core](https://learn.microsoft.com/aspnet/core/tutorials/getting-started-with-swashbuckle).

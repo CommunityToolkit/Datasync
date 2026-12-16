@@ -1,12 +1,12 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFramework>net10.0-ios</TargetFramework>
+        <TargetFramework>net11.0-ios</TargetFramework>
         <SupportedOSPlatformVersion>18.0</SupportedOSPlatformVersion>
         <Nullable>enable</Nullable>
 
         <!--
-          net10.0-ios enables the IL trim analyzer during `dotnet build` (not just `dotnet publish`),
+          net11.0-ios enables the IL trim analyzer during `dotnet build` (not just `dotnet publish`),
           because iOS app projects are marked trimmable by the SDK by default. This CI pipeline only
           ever runs `dotnet build` (see build-samples-todoapp-avalonia.yml) - it never publishes with
           PublishTrimmed, so no actual IL trimming/linking happens here; the analyzer is purely

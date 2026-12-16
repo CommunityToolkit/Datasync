@@ -1,5 +1,7 @@
 # TodoApp client for Uno Platform
 
+See the [.NET 11 sample prerequisites](prerequisites.md). Run CLI commands from `samples/todoapp/TodoApp.Uno`. The sample has no Mac Catalyst target. For macOS, use `net11.0-desktop`.
+
 !!! info
     The Uno Platform sample has been kindly contributed to the community by [@trydalch](https://github.com/trydalch).
 
@@ -11,13 +13,13 @@ The Uno Platform sample uses an in-memory Sqlite store for storing its data.  To
 * Open `samples/todoapp/TodoApp.Uno/TodoApp.Uno.sln` in Visual Studio.
 * Select a target (in the top bar), then press F5 to run the application.
     * For Windows, select **TodoApp.Uno (WinAppSDK Packaged)**.
-    * For macOS, Linux or Windows (Skia rendering), select the `net10.0-desktop` head.  This is the supported way to run the sample on macOS.
+    * For macOS, Linux or Windows (Skia rendering), select the `net11.0-desktop` head.  This is the supported way to run the sample on macOS.
     * For other platforms, select the correct emulator or simulator from the target selection drop-down.
 
 If you bump into issues at this point, ensure you can properly develop and run Uno Platform applications for the desktop outside of the datasync service.
 
 !!! info Tested platforms
-    The TodoApp.Uno sample is known to work on Android and Desktop.  We have not tested on other platforms.
+    CI builds the configured targets and checks iOS simulator startup; that does not validate physical devices.
 
 ### Minimum OS versions and tooling
 
@@ -25,14 +27,13 @@ The sample sets the minimum OS version it runs on (`SupportedOSPlatformVersion`)
 
 | Platform | Minimum version | Notes |
 |----------|-----------------|-------|
-| iOS | 18.0 | The same value is used by the MAUI and Avalonia samples.  The Uno SDK 6.x default is iOS 14.2. |
-| Mac Catalyst | 18.0 (macOS 15) | Mac Catalyst uses the iOS-equivalent version number. |
+| iOS | 18.0 | The same value is used by the MAUI and Avalonia samples. |
 | Android | 7.0 (API 24) | The same value is used by the MAUI and Avalonia samples. |
 
 The minimum OS version is separate from the SDK you build with.  To build the mobile heads you need:
 
-* **iOS and Mac Catalyst**: a Mac with Xcode 26.6 and the `ios` and `maccatalyst` workloads (the iOS SDK 26.5 workload set, 10.0.112).  This is the combination used by the sample build in CI.
-* **Android**: the `android` workload, JDK 21, and the Android SDK (installed with Android Studio or Visual Studio) including the Android 16 (API 36) SDK platform, which is the default target of `net10.0-android`.
+* **iOS**: a Mac with Xcode 27.2 and the `ios` workload (workload set 11.0.101.1).  This is the combination used by the sample build in CI.
+* **Android**: the `android` workload, JDK 21, and the Android SDK (installed with Android Studio or Visual Studio) with the Android API 37.2 platform for `net11.0-android`.
 
 !!! info WASM0001 warning on the browserwasm head
     When building the `browserwasm` head, you may see a `WASM0001` warning about native varargs

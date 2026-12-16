@@ -2,6 +2,8 @@
 
 PostgreSQL is configured via Entity Framework Core.  Use the [CommunityToolkit.Datasync.Server.EntityFrameworkCore](https://www.nuget.org/packages/CommunityToolkit.Datasync.Server.EntityFrameworkCore) package to add support for this repository.
 
+For Datasync 11.0.0, use `Npgsql.EntityFrameworkCore.PostgreSQL` `11.x` (validated with Npgsql `11.0.0` on PostgreSQL 18). Review the [Npgsql 11.0 release notes](https://www.npgsql.org/efcore/release-notes/11.0.html) and validate your PostgreSQL version, extensions, and migrations in staging.
+
 ## Set up
 
 Create a trigger for each entity:

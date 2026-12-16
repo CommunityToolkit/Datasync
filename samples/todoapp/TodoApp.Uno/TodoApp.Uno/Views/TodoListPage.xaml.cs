@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
-using CommunityToolkit.WinUI.Behaviors;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -40,16 +40,47 @@ public sealed partial class TodoListPage : Page
         }
     }
 
+    private readonly Queue<NotificationEventArgs> notifications = new();
+    private NotificationEventArgs? currentNotification;
+
+    // Instance method for x:Bind compatibility across WinUI and Uno XAML generators.
+    public Visibility ToVisibility(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+
     internal void PublishNotification(object? sender, NotificationEventArgs args)
     {
-        Notification notification = new()
+        notifications.Enqueue(args);
+        if (currentNotification is null)
         {
-            Title = args.Title,
-            Message = args.Message,
-            Severity = args.IsError ? InfoBarSeverity.Error : InfoBarSeverity.Informational,
-            Duration = args.IsError ? null : TimeSpan.FromSeconds(2)
-        };
-        _ = this.NotificationQueue.Show(notification);
+            ShowNextNotification();
+        }
+    }
+
+    private async void ShowNextNotification()
+    {
+        if (!notifications.TryDequeue(out var notification))
+        {
+            return;
+        }
+
+        currentNotification = notification;
+        NotificationBar.Title = notification.Title;
+        NotificationBar.Message = notification.Message;
+        NotificationBar.Severity = notification.IsError ? InfoBarSeverity.Error : InfoBarSeverity.Informational;
+        NotificationBar.IsOpen = true;
+        if (!notification.IsError)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            if (ReferenceEquals(currentNotification, notification))
+            {
+                NotificationBar.IsOpen = false;
+            }
+        }
+    }
+
+    private void NotificationBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        currentNotification = null;
+        ShowNextNotification();
     }
 
     private void TextBox_KeyDown(object sender, KeyRoutedEventArgs e)

@@ -42,7 +42,7 @@
     },
     "TodoApp.Uno (Desktop WSL2)": {
       "commandName": "WSL2",
-      "commandLineArgs": "{ProjectDir}/bin/Debug/net8.0-desktop/TodoApp.Uno.dll",
+      "commandLineArgs": "{ProjectDir}/bin/Debug/net11.0-desktop/TodoApp.Uno.dll",
       "distributionName": "",
       "compatibleTargetFramework": "desktop"
     }

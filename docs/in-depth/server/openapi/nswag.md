@@ -15,7 +15,7 @@ Follow [the basic instructions for NSwag integration](https://github.com/RicoSut
 
         builder.Services.AddOpenApiDocument(options =>
         {
-            options.AddDatasyncProcessors();
+            options.AddDatasyncProcessor();
         });
 
 4. Enable the middleware for serving the generated JSON document and the Swagger UI, also in `Program.cs`:
@@ -23,7 +23,7 @@ Follow [the basic instructions for NSwag integration](https://github.com/RicoSut
         if (app.Environment.IsDevelopment())
         {
             app.UseOpenApi();
-            app.UseSwaggerUI3();
+            app.UseSwaggerUi();
         }
 
-Browsing to the `/swagger` endpoint of the web service allows you to browse the API.  The OpenAPI definition can then be imported into other services (such as Azure API Management).  For more information on configuring NSwag, see [Get started with NSwag and ASP.NET Core](https://learn.microsoft.com/aspnet/core/tutorials/getting-started-with-nswag).
+Browsing to the `/swagger` endpoint of the web service allows you to browse the API.  The OpenAPI definition can then be imported into other services (such as Azure API Management).  On Datasync 11.0.0, `CommunityToolkit.Datasync.Server.NSwag` builds on `NSwag.AspNetCore` 14.x and emits OpenAPI 3.0.0 by default.  For more information on configuring NSwag, see [Get started with NSwag and ASP.NET Core](https://learn.microsoft.com/aspnet/core/tutorials/getting-started-with-nswag).

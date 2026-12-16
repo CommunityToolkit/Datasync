@@ -56,3 +56,20 @@ Ensure that the `InstallUpdateTriggers` method is only called once during databa
         }
         context.Database.SaveChanges();
     }
+
+## .NET 11.0
+
+The EF Core 11 SQLite provider requires version **3.0.5 or later** of the bundled `SQLitePCLRaw.*` packages. Remove any pins to earlier versions from your project files and `Directory.Packages.props` so NuGet can resolve the provider's dependencies.
+
+### Server-side timestamp accuracy warning
+
+SQLite still lacks native millisecond-accuracy `DateTimeOffset` storage and server-generated `rowversion` concurrency tokens, so it remains unsuitable for production Datasync servers. Keep existing value-converter formats unchanged unless you migrate stored rows on disk.
+
+## Support and further information
+
+* [Upgrade from Datasync 10.x to 11.0.0](../../../upgrade-11.md)
+* [EF Core 11 breaking changes](https://learn.microsoft.com/ef/core/what-is-new/ef-core-11.0/breaking-changes)
+* [EF Core SQLite Provider](https://learn.microsoft.com/ef/core/providers/sqlite/)
+* [Custom SQLite versions with Microsoft.Data.Sqlite](https://learn.microsoft.com/dotnet/standard/data/sqlite/custom-versions)
+* [SQLitePCLRaw repository and bundle guide](https://github.com/ericsink/SQLitePCL.raw)
+* [Test SQLite Context](https://github.com/CommunityToolkit/Datasync/blob/main/tests/CommunityToolkit.Datasync.TestCommon/Databases/Sqlite/SqliteDbContext.cs)
