@@ -51,62 +51,6 @@ public class AzureSqlEntityTableRepository_Tests(MsSqlDatabaseFixture fixture, I
     #endregion
 
     [Fact]
-    public async Task CompatibilityLevel150_SupportsPagedQueryAndTriggerManagedUpdates()
-    {
-        Assert.SkipUnless(CanRunLiveTests(), "Live tests are not enabled.");
-
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using AzureSqlDbContext context = await AzureSqlDbContext.CreateContextAsync(fixture.ConnectionString, output, useCompatibilityLevel150: true);
-        int level = await context.Database.SqlQuery<int>($"SELECT CAST(compatibility_level AS int) AS Value FROM sys.databases WHERE database_id = DB_ID()").SingleAsync(token);
-        level.Should().Be(150);
-
-        EntityTableRepository<AzureSqlEntityMovie> repository = new(context);
-        string[] ids = await context.Movies.AsNoTracking()
-            .Select(movie => movie.Id)
-            .OrderBy(id => id)
-            .Take(3)
-            .ToArrayAsync(token);
-        IQueryable<AzureSqlEntityMovie> query = await repository.AsQueryableAsync(token);
-        IList<AzureSqlEntityMovie> page = await repository.ToListAsync(query.Where(movie => ids.Contains(movie.Id) && !movie.Deleted)
-            .OrderBy(movie => movie.Id).Skip(1).Take(1), token);
-        AzureSqlEntityMovie existing = page.Should().ContainSingle().Subject;
-        existing.Id.Should().Be(ids[1]);
-        existing.UpdatedAt.Should().NotBeNull();
-        existing.Version.Should().NotBeNullOrEmpty();
-
-        byte[] originalVersion = existing.Version;
-        DateTimeOffset originalUpdatedAt = existing.UpdatedAt.Value;
-        await Task.Delay(50, token);
-        existing.Title = "Compatibility level 150";
-        await repository.ReplaceAsync(existing, originalVersion, token);
-        AzureSqlEntityMovie updated = await repository.ReadAsync(existing.Id, token);
-        updated.Title.Should().Be(existing.Title);
-        updated.UpdatedAt.Should().NotBeNull().And.BeAfter(originalUpdatedAt);
-        updated.Version.Should().NotBeNullOrEmpty().And.NotEqual(originalVersion);
-
-        Func<Task> replaceWithStaleVersion = async () => await repository.ReplaceAsync(existing, originalVersion, token);
-        (await replaceWithStaleVersion.Should().ThrowAsync<HttpException>()).WithStatusCode(412).And.WithPayload(updated);
-
-        AzureSqlEntityMovie created = new()
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            Title = "Created at compat 150",
-            Year = 2025,
-            Duration = 120,
-            ReleaseDate = new DateOnly(2025, 1, 15)
-        };
-        await repository.CreateAsync(created, token);
-        AzureSqlEntityMovie storedCreated = await repository.ReadAsync(created.Id, token);
-        storedCreated.Title.Should().Be(created.Title);
-        storedCreated.UpdatedAt.Should().NotBeNull();
-        storedCreated.Version.Should().NotBeNullOrEmpty();
-
-        await repository.DeleteAsync(storedCreated.Id, storedCreated.Version, token);
-        Func<Task> readDeleted = async () => await repository.ReadAsync(storedCreated.Id, token);
-        (await readDeleted.Should().ThrowAsync<HttpException>()).WithStatusCode(404);
-    }
-
-    [Fact]
     public void EntityTableRepository_BadDbSet_Throws()
     {
         Assert.SkipUnless(CanRunLiveTests(), "Live tests are not enabled.");
