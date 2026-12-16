@@ -109,6 +109,120 @@ Azure Cosmos DB is a fully managed NoSQL database for high-performance applicati
 
 You may add other settings to the repository to enable access control providers, logging, and other advanced features.  For more information, see the [documentation on the TableController](../index.md#table-controller-options).
 
+## Using the Cosmos Emulator
+
+For local development and integration testing without an Azure subscription, use the Linux-based [Azure Cosmos DB vNext emulator](https://learn.microsoft.com/azure/cosmos-db/emulator-linux). Unlike the legacy Linux emulator (which is `x64`-only), the vNext emulator runs natively in Docker on Linux, macOS, and Windows across both `x64` and `ARM64` architectures.
+
+1. Start the vNext emulator bound to loopback (`127.0.0.1`) with HTTPS enabled (required by the .NET Cosmos SDK for standard local connections):
+
+    ```bash
+    docker run --rm --detach --name cosmos-emulator \
+      -p 127.0.0.1:8081:8081 \
+      -p 127.0.0.1:8080:8080 \
+      -p 127.0.0.1:1234:1234 \
+      mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest \
+      --protocol https
+    ```
+
+    Wait until the readiness probe at `http://127.0.0.1:8080/ready` succeeds before starting your server. Data Explorer is available at `https://localhost:1234`. For CI pipelines, pin a specific GA release tag (for example, `vnext-EN20261123`) rather than the floating `vnext-latest` tag.
+
+2. Configure the emulator connection string and an explicit `Cosmos:UseEmulator` flag in `appsettings.Development.json` (or `dotnet user-secrets`). Do not rely on `ASPNETCORE_ENVIRONMENT=Development` alone so you can still point local runs at a remote Azure Cosmos DB account with standard TLS validation and Direct mode:
+
+    ```json
+    {
+      "ConnectionStrings": {
+        "DefaultConnection": "AccountEndpoint=https://localhost:8081/;AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw=="
+      },
+      "Cosmos": {
+        "DatabaseName": "TodoDb",
+        "ContainerName": "TodoContainer",
+        "UseEmulator": true
+      }
+    }
+    ```
+
+3. Configure `CosmosClient` in `Program.cs` so emulator-only transport settings (`ConnectionMode.Gateway`, `LimitToEndpoint = true`, and loopback-only self-signed certificate acceptance) are applied only when `Cosmos:UseEmulator` is `true` in Development, leaving remote Azure Cosmos DB connections untouched:
+
+    ```csharp
+    using System.Collections.ObjectModel;
+    using System.Net.Security;
+    using System.Text.Json;
+    using System.Text.Json.Serialization;
+    using CommunityToolkit.Datasync.Server.Abstractions.Json;
+    using CommunityToolkit.Datasync.Server.CosmosDb;
+    using Microsoft.Azure.Cosmos;
+
+    string connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+        ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection is not configured.");
+    string databaseName = builder.Configuration["Cosmos:DatabaseName"] ?? "TodoDb";
+    string containerName = builder.Configuration["Cosmos:ContainerName"] ?? "TodoContainer";
+    bool useEmulator = builder.Environment.IsDevelopment()
+        && builder.Configuration.GetValue<bool>("Cosmos:UseEmulator");
+
+    CosmosClientOptions clientOptions = new()
+    {
+        UseSystemTextJsonSerializerWithOptions = new()
+        {
+            Converters =
+            {
+                new JsonStringEnumConverter(),
+                new DateTimeOffsetConverter(),
+                new DateTimeConverter(),
+                new TimeOnlyConverter(),
+                new SpatialGeoJsonConverter()
+            },
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull | JsonIgnoreCondition.WhenWritingDefault,
+            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+            ReferenceHandler = ReferenceHandler.Preserve
+        }
+    };
+
+    if (useEmulator)
+    {
+        clientOptions.ConnectionMode = ConnectionMode.Gateway;
+        clientOptions.LimitToEndpoint = true;
+        clientOptions.HttpClientFactory = () => new HttpClient(new HttpClientHandler
+        {
+            // Accept the emulator's self-signed certificate on loopback only.
+            ServerCertificateCustomValidationCallback = (request, _, _, errors) =>
+                errors == SslPolicyErrors.None || request.RequestUri?.IsLoopback == true
+        });
+    }
+
+    CosmosClient cosmosClient = new(connectionString, clientOptions);
+    builder.Services.AddSingleton(cosmosClient);
+    builder.Services.AddSingleton<ICosmosTableOptions<TodoItem>>(new CosmosSharedTableOptions<TodoItem>(databaseName, containerName));
+    builder.Services.AddSingleton<ICosmosTableOptions<TodoList>>(new CosmosSharedTableOptions<TodoList>(databaseName, containerName));
+    builder.Services.AddSingleton(typeof(IRepository<>), typeof(CosmosTableRepository<>));
+    ```
+
+4. When starting against a fresh emulator container, provision the database and shared container with the `/entity` partition key and composite index before serving requests (gated on `useEmulator` so local runs against a pre-provisioned Azure account do not require metadata-write permissions):
+
+    ```csharp
+    if (useEmulator)
+    {
+        Database database = await cosmosClient.CreateDatabaseIfNotExistsAsync(databaseName);
+        _ = await database.CreateContainerIfNotExistsAsync(new ContainerProperties(containerName, "/entity")
+        {
+            IndexingPolicy = new()
+            {
+                CompositeIndexes =
+                {
+                    new Collection<CompositePath>
+                    {
+                        new() { Path = "/updatedAt", Order = CompositePathSortOrder.Ascending },
+                        new() { Path = "/id", Order = CompositePathSortOrder.Ascending }
+                    }
+                }
+            }
+        });
+    }
+    ```
+
+!!! note "Emulator differences vs. Azure Cosmos DB"
+    The vNext emulator differs from Azure Cosmos DB. See Microsoft's [feature support and limitations](https://learn.microsoft.com/azure/cosmos-db/emulator-linux#feature-support). Before deploying, also run your application's tests against a staging Azure Cosmos DB account configured like your intended target.
+
 ## Avoid Client-side evaluations
 
 When constructing a query within a client, avoid the following:
@@ -125,7 +239,7 @@ These are not supported by the query provider for Cosmos DB.  Using them will re
 
 * **Packages and dependencies:** Retarget your server project to `net11.0` and update `CommunityToolkit.Datasync.Server` and `CommunityToolkit.Datasync.Server.CosmosDb` together to `11.0.0`. Keep ASP.NET Core OData on `9.x` and `Microsoft.OData.Core`, `Microsoft.OData.Edm`, and `Microsoft.Spatial` aligned on `8.4.x` (`8.4.4`; see [Upgrade from Datasync 10.x to 11.0.0](../../../upgrade-11.md)).
 * **Document replacement:** `CosmosTableRepository<TEntity>.ReplaceAsync` calls `Container.ReplaceItemAsync` with the incoming `TEntity` payload (replacing the stored document without reading/merging unknown fields). Because typed Datasync clients do not echo server-only properties, preserving extra JSON properties owned by other applications requires merging them from the stored document (for example, in a custom repository or `PreCommitHookAsync`) or keeping them in a separate document/container.
-* **Staging checks:** Validate composite indexes (`/updatedAt`, `/id`), partition-key parsing (`CosmosSharedTableOptions` / `CosmosSingleTableOptions`), `_etag` concurrency (`IfMatchEtag`), and representative OData queries on a staging container before rollout.
+* **Staging checks:** Even if you develop locally against the Cosmos vNext emulator, validate Direct mode (if used), authentication/RBAC, composite-index enforcement (`/updatedAt`, `/id`), partition-key parsing (`CosmosSharedTableOptions` / `CosmosSingleTableOptions`), `_etag` concurrency (`IfMatchEtag`), RU consumption, and representative OData queries on a staging Azure Cosmos DB container before production rollout.
 
 ## Support and further information
 

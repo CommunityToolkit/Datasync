@@ -2,11 +2,11 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using AwesomeAssertions;
 using CommunityToolkit.Datasync.Server.Abstractions.Json;
 using CommunityToolkit.Datasync.Server.CosmosDb.Test.Models;
 using CommunityToolkit.Datasync.Server.CosmosDb.Test.Options;
 using CommunityToolkit.Datasync.TestCommon;
-using AwesomeAssertions;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Azure.Cosmos.Linq;
 using System.Collections.ObjectModel;
@@ -18,18 +18,20 @@ using TestData = CommunityToolkit.Datasync.TestCommon.TestData;
 namespace CommunityToolkit.Datasync.Server.CosmosDb.Test;
 
 [ExcludeFromCodeCoverage]
-public class PackedKeyRepository_Tests : RepositoryTests<CosmosDbMovie>, IAsyncLifetime
+[Collection("CosmosSdkTestsCollection")]
+public class PackedKeyRepository_Tests(CosmosSdkDatabaseFixture fixture) : RepositoryTests<CosmosDbMovie>, IAsyncLifetime
 {
     #region Setup
     private readonly Random random = new();
-    private readonly string connectionString = Environment.GetEnvironmentVariable("DATASYNC_COSMOS_CONNECTIONSTRING");
-    private readonly List<CosmosDbMovie> movies = [];
+    private readonly string databaseName = $"MoviesPacked-{Guid.NewGuid():N}";
+    private string existingTargetId = string.Empty;
 
     private CosmosClient _client;
     private Container _container;
     private CosmosTableRepository<CosmosDbMovie> _repository;
 
-    override protected bool CanRunLiveTests() => !string.IsNullOrEmpty(this.connectionString);
+    override protected bool CanRunLiveTests() => true;
+
     protected override async Task<CosmosDbMovie> GetEntityAsync(string id)
     {
         try
@@ -66,76 +68,81 @@ public class PackedKeyRepository_Tests : RepositoryTests<CosmosDbMovie>, IAsyncL
 
     protected override Task<string> GetRandomEntityIdAsync(bool exists)
     {
-        return Task.FromResult(exists ? this.movies[this.random.Next(this.movies.Count)].Id : $"{Guid.NewGuid()}:2018");
+        // Cosmos DB partition keys are immutable; RepositoryTests mutates existing entities using
+        // TestData.Movies.BlackPanther (Year = 2018), so the target existing movie must reside in partition 2018.
+        return Task.FromResult(exists ? this.existingTargetId : $"{Guid.NewGuid()}:{TestData.Movies.BlackPanther.Year}");
     }
 
     public async ValueTask InitializeAsync()
     {
-        if (!string.IsNullOrEmpty(this.connectionString))
+        this._client = fixture.CreateCosmosClient(options =>
         {
-            this._client = new CosmosClient(
-                this.connectionString,
-                new CosmosClientOptions()
-                {
-                    UseSystemTextJsonSerializerWithOptions = new(JsonSerializerDefaults.Web)
-                    {
-                        AllowTrailingCommas = true,
-                        Converters =
-                        {
-                            new JsonStringEnumConverter(),
-                            new DateTimeOffsetConverter(),
-                            new DateTimeConverter(),
-                            new TimeOnlyConverter(),
-                            new SpatialGeoJsonConverter()
-                        },
-                        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
-                        DictionaryKeyPolicy = JsonNamingPolicy.CamelCase,
-                        IgnoreReadOnlyFields = true,
-                        IgnoreReadOnlyProperties = true,
-                        IncludeFields = true,
-                        NumberHandling = JsonNumberHandling.AllowReadingFromString,
-                        PropertyNameCaseInsensitive = true,
-                        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-                        ReadCommentHandling = JsonCommentHandling.Skip
-                    }
-                });
-
-            Database database = await this._client.CreateDatabaseIfNotExistsAsync("Movies");
-
-            this._container = await database.CreateContainerIfNotExistsAsync(new ContainerProperties("Movies", "/year")
+            options.UseSystemTextJsonSerializerWithOptions = new(JsonSerializerDefaults.Web)
             {
-                IndexingPolicy = new IndexingPolicy()
+                AllowTrailingCommas = true,
+                Converters =
                 {
-                    CompositeIndexes =
+                    new JsonStringEnumConverter(),
+                    new DateTimeOffsetConverter(),
+                    new DateTimeConverter(),
+                    new TimeOnlyConverter(),
+                    new SpatialGeoJsonConverter()
+                },
+                DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+                DictionaryKeyPolicy = JsonNamingPolicy.CamelCase,
+                IgnoreReadOnlyFields = true,
+                IgnoreReadOnlyProperties = true,
+                IncludeFields = true,
+                NumberHandling = JsonNumberHandling.AllowReadingFromString,
+                PropertyNameCaseInsensitive = true,
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                ReadCommentHandling = JsonCommentHandling.Skip
+            };
+        });
+
+        Database database = await this._client.CreateDatabaseIfNotExistsAsync(this.databaseName);
+
+        this._container = await database.CreateContainerIfNotExistsAsync(new ContainerProperties("Movies", "/year")
+        {
+            IndexingPolicy = new IndexingPolicy()
+            {
+                CompositeIndexes =
+                {
+                    new Collection<CompositePath>()
                     {
-                        new Collection<CompositePath>()
-                        {
-                            new() { Path = "/updatedAt", Order = CompositePathSortOrder.Ascending },
-                            new() { Path = "/id", Order = CompositePathSortOrder.Ascending }
-                        },
-                        new Collection<CompositePath>()
-                        {
-                            new() { Path = "/releaseDate", Order = CompositePathSortOrder.Ascending },
-                            new() { Path = "/id", Order = CompositePathSortOrder.Ascending }
-                        }
+                        new() { Path = "/updatedAt", Order = CompositePathSortOrder.Ascending },
+                        new() { Path = "/id", Order = CompositePathSortOrder.Ascending }
+                    },
+                    new Collection<CompositePath>()
+                    {
+                        new() { Path = "/releaseDate", Order = CompositePathSortOrder.Ascending },
+                        new() { Path = "/id", Order = CompositePathSortOrder.Ascending }
                     }
                 }
-            });
-
-            foreach (CosmosDbMovie movie in TestData.Movies.OfType<CosmosDbMovie>())
-            {
-                movie.Id = $"{Guid.NewGuid()}:{movie.Year}";
-                movie.UpdatedAt = DateTimeOffset.UtcNow;
-                movie.Version = Guid.NewGuid().ToByteArray();
-                _ = await this._container.CreateItemAsync(movie, new PartitionKey(movie.Year));
-                this.movies.Add(movie);
             }
+        });
 
-            this._repository = new CosmosTableRepository<CosmosDbMovie>(
-                this._client,
-                new PackedKeyOptions("Movies", "Movies")
-                );
+        List<CosmosDbMovie> seedMovies = [.. TestData.Movies.OfType<CosmosDbMovie>()];
+        int targetIndex = this.random.Next(seedMovies.Count);
+        seedMovies[targetIndex].Year = TestData.Movies.BlackPanther.Year;
+
+        for (int i = 0; i < seedMovies.Count; i++)
+        {
+            CosmosDbMovie movie = seedMovies[i];
+            movie.Id = $"{Guid.NewGuid()}:{movie.Year}";
+            movie.UpdatedAt = DateTimeOffset.UtcNow;
+            movie.Version = Guid.NewGuid().ToByteArray();
+            _ = await this._container.CreateItemAsync(movie, new PartitionKey(movie.Year));
+            if (i == targetIndex)
+            {
+                this.existingTargetId = movie.Id;
+            }
         }
+
+        this._repository = new CosmosTableRepository<CosmosDbMovie>(
+            this._client,
+            new PackedKeyOptions(this.databaseName, "Movies")
+        );
     }
 
     public async ValueTask DisposeAsync()
@@ -144,14 +151,16 @@ public class PackedKeyRepository_Tests : RepositoryTests<CosmosDbMovie>, IAsyncL
         {
             try
             {
-                await this._client.GetDatabase("Movies").DeleteAsync();
+                await this._client.GetDatabase(this.databaseName).DeleteAsync();
             }
             catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {
                 // Ignore
             }
-
-            this._client.Dispose();
+            finally
+            {
+                this._client.Dispose();
+            }
         }
     }
     #endregion

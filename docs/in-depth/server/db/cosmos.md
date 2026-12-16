@@ -22,7 +22,7 @@ Azure Cosmos DB is a fully managed NoSQL database for high-performance applicati
                 resource: {
                     id: 'TodoItems'
                     partitionKey: {
-                        paths: [ '/Id' ]
+                        paths: [ '/id' ]
                         kind: 'Hash'
                     }
                     indexingPolicy: {
@@ -33,7 +33,7 @@ Azure Cosmos DB is a fully managed NoSQL database for high-performance applicati
                         compositeIndexes: [
                             [
                                 { path: '/UpdatedAt', order: 'ascending' }
-                                { path: '/Id', order: 'ascending' }
+                                { path: '/id', order: 'ascending' }
                             ]
                         ]
                     }
@@ -73,6 +73,91 @@ Azure Cosmos DB is a fully managed NoSQL database for high-performance applicati
             base.OnModelCreating(builder);
         }
 
+## Using the Cosmos Emulator
+
+For local development and integration testing without an Azure subscription, use the Linux-based [Azure Cosmos DB vNext emulator](https://learn.microsoft.com/azure/cosmos-db/emulator-linux). Unlike the legacy Linux emulator (which is `x64`-only), the vNext emulator runs natively in Docker on Linux, macOS, and Windows across both `x64` and `ARM64` architectures.
+
+1. Start the vNext emulator bound to loopback (`127.0.0.1`) with HTTPS enabled (required by the .NET Cosmos SDK for standard local connections):
+
+    ```bash
+    docker run --rm --detach --name cosmos-emulator \
+      -p 127.0.0.1:8081:8081 \
+      -p 127.0.0.1:8080:8080 \
+      -p 127.0.0.1:1234:1234 \
+      mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest \
+      --protocol https
+    ```
+
+    Wait until the readiness probe at `http://127.0.0.1:8080/ready` succeeds before starting your server. Data Explorer is available at `https://localhost:1234`. For CI pipelines, pin a specific GA release tag (for example, `vnext-EN20261123`) rather than the floating `vnext-latest` tag.
+
+2. Configure the emulator connection string and an explicit `Cosmos:UseEmulator` flag in `appsettings.Development.json` (or `dotnet user-secrets`). Do not rely on `ASPNETCORE_ENVIRONMENT=Development` alone so you can still point local runs at a remote Azure Cosmos DB account with standard TLS validation and Direct mode:
+
+    ```json
+    {
+      "ConnectionStrings": {
+        "DefaultConnection": "AccountEndpoint=https://localhost:8081/;AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw=="
+      },
+      "Cosmos": {
+        "DatabaseName": "TodoDb",
+        "UseEmulator": true
+      }
+    }
+    ```
+
+3. Configure `DbContext` in `Program.cs` so emulator-only transport settings (`ConnectionMode.Gateway`, `LimitToEndpoint(true)`, and loopback-only self-signed certificate acceptance) are applied only when `Cosmos:UseEmulator` is `true` in Development, leaving remote Azure Cosmos DB connections untouched:
+
+    ```csharp
+    using System.Net.Security;
+    using Microsoft.Azure.Cosmos;
+    using Microsoft.EntityFrameworkCore;
+
+    string connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+        ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection is not configured.");
+    string databaseName = builder.Configuration["Cosmos:DatabaseName"] ?? "TodoDb";
+    bool useEmulator = builder.Environment.IsDevelopment()
+        && builder.Configuration.GetValue<bool>("Cosmos:UseEmulator");
+
+    builder.Services.AddDbContext<AppDbContext>(options =>
+    {
+        options.UseCosmos(connectionString, databaseName, cosmos =>
+        {
+            if (useEmulator)
+            {
+                cosmos.ConnectionMode(ConnectionMode.Gateway);
+                cosmos.LimitToEndpoint(true);
+                cosmos.HttpClientFactory(() => new HttpClient(new HttpClientHandler
+                {
+                    // Accept the emulator's self-signed certificate on loopback only.
+                    ServerCertificateCustomValidationCallback = (request, _, _, errors) =>
+                        errors == SslPolicyErrors.None || request.RequestUri?.IsLoopback == true
+                }));
+            }
+        });
+    });
+    ```
+
+4. When starting against a fresh emulator container, provision the database and container with the required `/id` partition key and composite index before serving requests (for example, gated on `useEmulator` during startup):
+
+    ```csharp
+    if (useEmulator)
+    {
+        using IServiceScope scope = app.Services.CreateScope();
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        CosmosClient cosmosClient = db.Database.GetCosmosClient();
+        Database database = await cosmosClient.CreateDatabaseIfNotExistsAsync(databaseName);
+        ContainerProperties properties = new("TodoItems", "/id");
+        properties.IndexingPolicy.CompositeIndexes.Add(
+        [
+            new CompositePath { Path = "/UpdatedAt", Order = CompositePathSortOrder.Ascending },
+            new CompositePath { Path = "/id", Order = CompositePathSortOrder.Ascending }
+        ]);
+        _ = await database.CreateContainerIfNotExistsAsync(properties);
+    }
+    ```
+
+!!! note "Emulator differences vs. Azure Cosmos DB"
+    The vNext emulator differs from Azure Cosmos DB. See Microsoft's [feature support and limitations](https://learn.microsoft.com/azure/cosmos-db/emulator-linux#feature-support). Before deploying, also run your application's tests against a staging Azure Cosmos DB account configured like your intended target.
+
 ## Avoid Client-side evaluations
 
 When constructing a query within a client, avoid the following:
@@ -96,18 +181,19 @@ Review the [EF Core 11 breaking changes](https://learn.microsoft.com/ef/core/wha
 
 * **`__jObject` removed and `System.Text.Json` serialization:** `EntityTableRepository<TEntity>` and `CosmosEntityTableData` do not use `__jObject` and already use `System.Text.Json` attributes, but custom code reading `__jObject` or relying on `Newtonsoft.Json` attributes must be updated.
 * **Async-only I/O:** `EntityTableRepository<TEntity>` already uses async EF APIs; convert any synchronous calls in your startup code, hooks, or tests to `*Async`.
-* **Projections evaluating to `undefined`:** EF Core 11 throws consistently on undefined projections; use `EF.Functions.IsDefined(...)` or `EF.Functions.CoalesceUndefined(...)` and test OData queries against older documents that omit optional properties.
+* **Projections evaluating to `undefined`:** Loading full entities succeeds when optional properties are omitted from stored JSON, but directly projecting an omitted property (nullable or non-nullable) throws `InvalidOperationException` in EF Core 11. Use `EF.Functions.IsDefined(...)` or `EF.Functions.CoalesceUndefined(...)` and test OData queries against older documents that omit optional properties.
 * **Illegal `id` character escaping (`/`, `\`, `?`, `#`):** Standard Datasync single-key models using `HasNoDiscriminator()` without those characters are unaffected. If you have legacy composite or discriminator-prefixed IDs containing them, see EF Core's `Microsoft.EntityFrameworkCore.EscapeIllegalCosmosIdCharacters` compatibility switch (note that it retains the legacy collision bug).
 * **`Discriminator` model name vs. `$type` JSON property & empty owned collections:** Stored documents continue to use `$type` unchanged; update any custom `EF.Property<string>(e, "$type")` lookups to `"Discriminator"`, and note that empty owned collections now materialize as empty rather than `null`.
 
 ### Staging verification checklist
 
-Verify the following against a staging Cosmos account populated with copies of real documents before production cutover:
+Even if you develop locally against the Cosmos vNext emulator, verify the following against a staging Azure Cosmos DB account populated with copies of real documents before production cutover:
 
 1. **Field preservation:** Diff raw Cosmos documents before and after Datasync `PUT` updates (and soft-delete `DELETE` when `EnableSoftDelete = true`) to confirm no unmapped fields were dropped.
-2. **Keys, partition keys, and IDs:** Verify lookups, updates, and deletes for existing single-key, composite-key, or discriminator-prefixed documents.
-3. **Indexing and queries:** Run representative OData `$filter`, `$orderby`, `$select`, `$skip`/`$top`, and delta-sync queries against older and newer documents; confirm composite indexes match and no `undefined`-projection or client-side evaluation errors occur.
+2. **Keys, partition keys, and IDs:** Verify lookups, updates, and deletes for existing single-key, composite-key, or discriminator-prefixed documents — especially any keys containing `/`, `\`, `?`, or `#` (which the vNext emulator may accept even though Azure Cosmos DB rejects them).
+3. **Indexing and queries:** Run representative OData `$filter`, `$orderby`, `$select`, `$skip`/`$top`, and delta-sync queries against older and newer documents; confirm composite indexes are actually enforced by Azure Cosmos DB and no `undefined`-projection or client-side evaluation errors occur.
 4. **ETags and concurrency:** Verify `_etag` (`EntityTag` / `IsETagConcurrency()`) updates on write and rejects stale `If-Match` headers with `412 Precondition Failed` (or `409 Conflict`).
+5. **Transport and auth:** Verify Direct mode (if used), Entra ID / RBAC or key authentication, and RU consumption under realistic load.
 
 ## Support and further information
 

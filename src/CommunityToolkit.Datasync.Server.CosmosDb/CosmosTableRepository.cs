@@ -86,6 +86,32 @@ public class CosmosTableRepository<TEntity> : IRepository<TEntity> where TEntity
     }
 
     /// <summary>
+    /// Validates whether a version byte array can represent a valid HTTP ETag header value (visible ASCII,
+    /// excluding whitespace and wildcard <c>*</c>). Cosmos DB ETags are quoted ASCII strings; bytes outside
+    /// visible ASCII cannot match a stored ETag and would be rejected or misparsed by HTTP clients in Gateway mode.
+    /// </summary>
+    private static bool TryGetValidETag(byte[] version, out string etag)
+    {
+        foreach (byte b in version)
+        {
+            if (b <= 0x20 || b > 0x7E)
+            {
+                etag = string.Empty;
+                return false;
+            }
+        }
+
+        etag = Encoding.ASCII.GetString(version);
+        if (etag == "*")
+        {
+            etag = string.Empty;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Runs the inner part of an operation on the database, catching all the normal exceptions and reformatting them
     /// as appropriate.
     /// </summary>
@@ -148,15 +174,22 @@ public class CosmosTableRepository<TEntity> : IRepository<TEntity> where TEntity
             throw new HttpException((int)HttpStatusCode.BadRequest, "ID is not in the correct format");
         }
 
-        await WrapExceptionAsync(id, partitionKey, async () =>
+        await WrapExceptionAsync(entityId, partitionKey, async () =>
         {
             ItemRequestOptions? requestOptions = null;
 
             if (version?.Length > 0)
             {
+                if (!TryGetValidETag(version, out string etag))
+                {
+                    TEntity storedEntity = await GetEntityAsync(entityId, partitionKey, cancellationToken).ConfigureAwait(false)
+                        ?? throw new HttpException((int)HttpStatusCode.NotFound, $"Entity with id {id} not found");
+                    throw new HttpException((int)HttpStatusCode.PreconditionFailed, "Precondition Failed") { Payload = storedEntity };
+                }
+
                 requestOptions = new ItemRequestOptions()
                 {
-                    IfMatchEtag = Encoding.UTF8.GetString(version)
+                    IfMatchEtag = etag
                 };
             }
 
@@ -200,9 +233,16 @@ public class CosmosTableRepository<TEntity> : IRepository<TEntity> where TEntity
 
             if (version?.Length > 0)
             {
+                if (!TryGetValidETag(version, out string etag))
+                {
+                    TEntity storedEntity = await GetEntityAsync(id, partitionKey, cancellationToken).ConfigureAwait(false)
+                        ?? throw new HttpException((int)HttpStatusCode.NotFound, $"Entity with id {entity.Id} not found");
+                    throw new HttpException((int)HttpStatusCode.PreconditionFailed, "Precondition Failed") { Payload = storedEntity };
+                }
+
                 requestOptions = new ItemRequestOptions()
                 {
-                    IfMatchEtag = Encoding.UTF8.GetString(version)
+                    IfMatchEtag = etag
                 };
             }
 

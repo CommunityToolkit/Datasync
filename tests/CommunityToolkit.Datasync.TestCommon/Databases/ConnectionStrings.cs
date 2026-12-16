@@ -8,9 +8,14 @@ namespace CommunityToolkit.Datasync.TestCommon.Databases;
 public static class ConnectionStrings
 {
     /// <summary>
-    /// The connection string for CosmosDb database with standard NoSQL API.
+    /// The connection string for CosmosDb database with standard NoSQL API (EF Core tests).
     /// </summary>
     public static readonly string CosmosDb = Environment.GetEnvironmentVariable("COSMOS_CONNECTION_STRING");
+
+    /// <summary>
+    /// The connection string for CosmosDb database with standard NoSQL API (direct Cosmos SDK tests).
+    /// </summary>
+    public static readonly string CosmosSdk = Environment.GetEnvironmentVariable("DATASYNC_COSMOS_CONNECTIONSTRING");
 
     /// <summary>
     /// The connection string for CosmosDb database with MongoDB API.
