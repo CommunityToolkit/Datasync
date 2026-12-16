@@ -116,4 +116,4 @@ Here is a typical table controller for the `TodoItem` entity:
 
 In many respects, this datasync server is a standard ASP.NET Core Web API controller with minimal changes to support datasync services.  Note the explicit `UnsafeEntityLogging = false` above — this is the default value, but it is set explicitly here to demonstrate how you can control how much entity data is written to your logs.  See [the table controller options](../../in-depth/server/index.md#table-controller-options) for more information.
 
-The sample uses [built-in ASP.NET Core OpenAPI](../../in-depth/server/openapi/net11.md) with Scalar and does not reference NSwag or Swashbuckle. In the `Development` environment, download the document at `/openapi/v1.json` or browse the interactive reference at `/scalar/v1`. The old `Swagger:Driver` setting is no longer used by this sample.
+The sample uses [built-in ASP.NET Core OpenAPI](../../in-depth/server/openapi/net11.md) with Scalar. In the `Development` environment, download the document at `/openapi/v1.json` or browse the interactive reference at `/scalar/v1`.
