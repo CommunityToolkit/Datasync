@@ -115,11 +115,11 @@ internal static class InternalExtensions
         => parameters.AddDateTimeHeader("If-Modified-Since", "Timestamp to conditionally fetch the entity");
 
     /// <summary>
-    /// Adds the <c>If-Modified-Since</c> header to the operation.
+    /// Adds the <c>If-Unmodified-Since</c> header to the operation.
     /// </summary>
     /// <param name="parameters">The parameters list to modify.</param>
     internal static void AddIfUnmodifiedSinceHeader(this IList<IOpenApiParameter> parameters)
-        => parameters.AddDateTimeHeader("If-Unmodified-Since", "Timestamp to conditionally fetch the entity");
+        => parameters.AddDateTimeHeader("If-Unmodified-Since", "Timestamp to conditionally modify or delete the entity");
 
     /// <summary>
     /// Adds the <c>If-None-Match</c> header to the operation.
@@ -133,7 +133,7 @@ internal static class InternalExtensions
     /// </summary>
     /// <param name="parameters">The parameters list to modify.</param>
     internal static void AddIfMatchHeader(this IList<IOpenApiParameter> parameters)
-        => parameters.AddStringHeader("If-Match", "ETag value to conditionally fetch the entity");
+        => parameters.AddStringHeader("If-Match", "ETag value to conditionally modify or delete the entity");
 
     /// <summary>
     /// Adds an int query parameter to the operation parameters.
@@ -196,6 +196,27 @@ internal static class InternalExtensions
             Required = false,
             Schema = new OpenApiSchema { Type = JsonSchemaType.String }
         });
+    }
+
+    /// <summary>
+    /// Sets default operation metadata (<c>operationId</c> and <c>summary</c>) when not already specified
+    /// by controller attributes or earlier transformers.
+    /// </summary>
+    /// <param name="operation">The operation to modify.</param>
+    /// <param name="controllerName">The controller name used to construct a unique <c>operationId</c>.</param>
+    /// <param name="operationName">The Datasync operation name (e.g. <c>Create</c>, <c>Read</c>).</param>
+    /// <param name="summary">The default summary for the operation.</param>
+    internal static void SetOperationMetadata(this OpenApiOperation operation, string? controllerName, string operationName, string summary)
+    {
+        if (string.IsNullOrWhiteSpace(operation.OperationId) && !string.IsNullOrWhiteSpace(controllerName))
+        {
+            operation.OperationId = $"{controllerName}_{operationName}";
+        }
+
+        if (string.IsNullOrWhiteSpace(operation.Summary))
+        {
+            operation.Summary = summary;
+        }
     }
 
     /// <summary>
