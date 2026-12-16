@@ -259,3 +259,21 @@ jobs:
           --source https://api.nuget.org/v3/index.json
           --api-key ${{ steps.login.outputs.NUGET_API_KEY }}
           --skip-duplicate
+
+      - name: Post-release NuGet deprecation reminder
+        run: |
+          echo "::notice title=Post-release action required::Deprecate CommunityToolkit.Datasync.Server.NSwag and CommunityToolkit.Datasync.Server.Swashbuckle on NuGet.org (see job summary)."
+          {
+            echo "## Post-release action: Deprecate NSwag and Swashbuckle on NuGet.org"
+            echo ""
+            echo "NuGet.org package deprecation must be applied in the NuGet.org Manage Package portal for 11.x releases:"
+            echo ""
+            echo "- [\`CommunityToolkit.Datasync.Server.NSwag\`](https://www.nuget.org/packages/CommunityToolkit.Datasync.Server.NSwag)"
+            echo "- [\`CommunityToolkit.Datasync.Server.Swashbuckle\`](https://www.nuget.org/packages/CommunityToolkit.Datasync.Server.Swashbuckle)"
+            echo ""
+            echo "For each package version published in 11.x:"
+            echo "1. Open **Manage package** > **Deprecation** on NuGet.org."
+            echo "2. Select reason **Legacy**."
+            echo "3. Set **Alternate package** to \`CommunityToolkit.Datasync.Server.OpenApi\`."
+            echo "4. Add message: \`Deprecated in Datasync 11.0.0 and planned for removal in 12.0.0. Migrate to CommunityToolkit.Datasync.Server.OpenApi.\`"
+          } >> "$GITHUB_STEP_SUMMARY"

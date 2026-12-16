@@ -263,6 +263,6 @@ The `TableController<T>` base class contains an event handler that is called at 
 
 Choose an integration that fits your API consumers:
 
-* [ASP.NET Core OpenAPI on .NET 11](openapi/net11.md) (OpenAPI 3.2 by default).
+* [ASP.NET Core OpenAPI on .NET 11](openapi/net11.md) (recommended; OpenAPI 3.2 by default).
 * [ASP.NET Core OpenAPI on .NET 10](openapi/net10.md) (Datasync 10.x).
-* [NSwag](openapi/nswag.md) or [Swashbuckle](openapi/swashbuckle.md).
+* [NSwag](openapi/nswag.md) or [Swashbuckle](openapi/swashbuckle.md) (deprecated in Datasync 11.0.0; supported throughout 11.x and planned for removal in 12.0.0).

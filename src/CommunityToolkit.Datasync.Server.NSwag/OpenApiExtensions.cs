@@ -23,6 +23,7 @@ public static partial class OpenApiDatasyncExtensions
     /// service.
     /// </summary>
     /// <param name="settings">The NSwag settings object.</param>
+    [Obsolete("CommunityToolkit.Datasync.Server.NSwag is deprecated in Datasync 11.0.0 and will be removed in 12.0.0. Migrate to CommunityToolkit.Datasync.Server.OpenApi.", error: false)]
     public static void AddDatasyncProcessor(this AspNetCoreOpenApiDocumentGeneratorSettings settings)
     {
         settings.OperationProcessors.Add(new DatasyncOperationProcessor());

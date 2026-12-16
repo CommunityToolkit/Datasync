@@ -15,6 +15,7 @@ namespace CommunityToolkit.Datasync.Server.NSwag;
 /// <summary>
 /// Implements an <see cref="IOperationProcessor"/> for handling datasync table controllers.
 /// </summary>
+[Obsolete("CommunityToolkit.Datasync.Server.NSwag is deprecated in Datasync 11.0.0 and will be removed in 12.0.0. Migrate to CommunityToolkit.Datasync.Server.OpenApi.", error: false)]
 public class DatasyncOperationProcessor : IOperationProcessor
 {
     /// <summary>Processes the specified method information.</summary>

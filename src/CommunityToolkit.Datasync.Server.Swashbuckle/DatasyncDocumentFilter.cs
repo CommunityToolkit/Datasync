@@ -20,6 +20,7 @@ namespace CommunityToolkit.Datasync.Server.Swashbuckle;
 /// Creates a new <see cref="DatasyncDocumentFilter"/>.
 /// </remarks>
 /// <param name="assemblyToQuery">The assembly to query for TableController instances, if any.  If none is provided, the calling assembly is queried.</param>
+[Obsolete("CommunityToolkit.Datasync.Server.Swashbuckle is deprecated in Datasync 11.0.0 and will be removed in 12.0.0. Migrate to CommunityToolkit.Datasync.Server.OpenApi.", error: false)]
 public class DatasyncDocumentFilter(Assembly? assemblyToQuery = null) : IDocumentFilter
 {
     // The list of operation types.
