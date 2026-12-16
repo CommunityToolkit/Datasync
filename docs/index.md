@@ -2,12 +2,9 @@
 
 The [Datasync Community Toolkit][nuget] is a collection of libraries that implement a client-server system used for synchronizing data from the database table. The Datasync Community Toolkit is a member of the [Community Toolkit organization][org-github] and published under [the dotnet Foundation][dotnetfdn].
 
-Currently, the library supports:
+Datasync 11.0.0 targets .NET 11 for ASP.NET Core servers and .NET clients and uses EF Core 11 for EF repositories. Apps staying on .NET 10 should use Datasync 10.x.
 
-* ASP.NET Core 10.x or later.
-* .NET clients using .NET 10.x or later.
-
-> Ensure you match the version of the Datasync Community Toolkit to the version of .NET you are using.
+Upgrading an existing app? See the [upgrade guide](upgrade-11.md) and [11.0.0 release notes](release-notes-11.md).
 
 Client platforms that have been tested include:
 
@@ -18,7 +15,7 @@ Client platforms that have been tested include:
 * [Windows Presentation Framework (WPF)][wpf]
 * [Windows UI Library (WinUI) 3][winui3]
 
-Database support include Azure SQL, Cosmos, LiteDb, MongoDb, MySQL, PostgreSQL, SQLite, and an in-memory store.  Additional database support is easy to add through Entity Framework Core or your own repository implementation.
+The toolkit has repositories for Azure SQL, Cosmos DB, LiteDB, MongoDB, PostgreSQL, SQLite, and an in-memory store. [MySQL and MariaDB](in-depth/server/db/mysql.md) are not validated for 11.0.0. You can use EF Core providers or implement your own repository for other databases.
 
 There is no platform-specific code within the client library.  It should work with any .NET based client technology.  However, we only test a limited number of platforms.
 
@@ -27,7 +24,7 @@ There is no platform-specific code within the client library.  It should work wi
 You can easily get started by creating your own server.  The server is based on ASP.NET Core and can run anywhere you run such applications.  Use our template:
 
 ```bash
-dotnet new -i CommunityToolkit.Datasync.Server.Template.CSharp
+dotnet new install CommunityToolkit.Datasync.Server.Template.CSharp::11.0.0
 dotnet new datasync-server -n My.Datasync.Server
 ```
 

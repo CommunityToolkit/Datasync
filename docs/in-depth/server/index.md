@@ -9,7 +9,7 @@ Because the datasync service is designed to provide disconnected access over int
 
 ## Supported Platforms
 
-The ASP.NET Core packages support ASP.NET 10.0 or later.
+Datasync 11.0.0 targets ASP.NET Core 11 (`net11.0`). Use Datasync 10.x on .NET 10. For existing apps, see the [upgrade guide](../../upgrade-11.md).
 
 The datasync service support a number of backend database servers, and allows for the custom implementation of repositories.  Each entity that is synchronized must meet the following criteria:
 
@@ -37,9 +37,9 @@ A datasync server based on the Datasync Community Toolkit supports:
 
 To create a new datasync service:
 
-1. Create an ASP.NET 10.0 (or later) WebAPI project.
-2. Add Entity Framework Core 10.0 (or later).
-3. Add Datasync Community Toolkit.
+1. Create an ASP.NET Core 11 Web API project, or start from the [11.0.0 server template](../../index.md#getting-started).
+2. If you use EF, add EF Core 11 and the matching provider. Add `Microsoft.EntityFrameworkCore.Design` explicitly if you run EF tooling.
+3. Add the Datasync 11.0.0 packages for your repository and server.
 
 For information on creating an ASP.NET Core service with Entity Framework Core, see [the official tutorial](https://learn.microsoft.com/aspnet/core/tutorials/first-web-api).
 
@@ -208,7 +208,7 @@ If you want to allow both unauthenticated and authenticated access to a table, d
 
 ## Configure logging
 
-Logging is handled through [the normal logging mechanism](https://learn.microsoft.com/aspnet/core/fundamentals/logging/?view=aspnetcore-10.0) for ASP.NET Core.  Assign the `ILogger` object to the `Logger` property:
+Logging is handled through [the normal logging mechanism](https://learn.microsoft.com/aspnet/core/fundamentals/logging/) for ASP.NET Core.  Assign the `ILogger` object to the `Logger` property:
 
     [Route("tables/[controller]")]
     public class ModelController : TableController<Model>
@@ -261,12 +261,8 @@ The `TableController<T>` base class contains an event handler that is called at 
 
 ## OpenAPI Support
 
-You can publish the API defined by data sync controllers using [NSwag](https://learn.microsoft.com/en-us/aspnet/core/tutorials/getting-started-with-nswag?view=aspnetcore-10.0&tabs=visual-studio), [Swashbuckle](https://learn.microsoft.com/en-us/aspnet/core/tutorials/getting-started-with-swashbuckle?view=aspnetcore-10.0&tabs=visual-studio), or the [OpenApi support in .NET 10](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/overview?view=aspnetcore-10.0).  In all cases, start by setting up the service as you normally would for the chosen library. 
+Choose an integration that fits your API consumers:
 
-Review the instructions for each library:
-
-* [NSwag](./openapi/nswag.md)
-* [OpenApi](./openapi/net10.md)
-* [Swashbuckle](./openapi/swashbuckle.md)
-
-Currently, NSwag provides the best option for OpenApi document generation.
+* [ASP.NET Core OpenAPI on .NET 11](openapi/net11.md) (OpenAPI 3.2 by default).
+* [ASP.NET Core OpenAPI on .NET 10](openapi/net10.md) (Datasync 10.x).
+* [NSwag](openapi/nswag.md) or [Swashbuckle](openapi/swashbuckle.md).

@@ -5,7 +5,7 @@ on:
     branches: [ main ]
     paths: [ 'docs/**', 'mkdocs.yml', 'mkdocs.shared.yml', 'mkdocs.production.yml', '.github/workflows/build-docs.yml' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, '11.0.0' ]
     paths: [ 'docs/**', 'mkdocs.yml', 'mkdocs.shared.yml', 'mkdocs.production.yml', '.github/workflows/build-docs.yml' ]
   release:
     types: [ published ]

@@ -2,10 +2,10 @@
 
 The Datasync Community Toolkit is a collection of libraries that implement a client-server system used for synchronizing data from the database table.  The Datasync Community Toolkit is a member of the Community Toolkit organization and published under the dotnet Foundation.
 
-Currently, the library supports:
+Datasync 11.0.0 targets .NET 11 for ASP.NET Core servers and .NET clients. Its EF repositories use EF Core 11.
 
-* Server: [ASP.NET Core 10.x or later](https://learn.microsoft.com/aspnet/core/)
-* Client: .NET clients using .NET 10.x or later
+Staying on .NET 10? Use Datasync 10.x. Before updating an existing app, see the
+[10.x to 11.0.0 upgrade guide](docs/upgrade-11.md) and [release notes](docs/release-notes-11.md).
 
 The client platforms that have been tested include:
 
@@ -13,7 +13,7 @@ The client platforms that have been tested include:
 * [Blazor WASM](https://learn.microsoft.com/en-us/aspnet/core/blazor/webassembly-build-tools-and-aot)
 * [.NET MAUI](https://dotnet.microsoft.com/apps/maui)
 * [Uno Platform](https://platform.uno/)
-* [Windows Presentation Framework (WPF)](https://learn.microsoft.com/dotnet/desktop/wpf/overview/?view=netdesktop-8.0)
+* [Windows Presentation Framework (WPF)](https://learn.microsoft.com/dotnet/desktop/wpf/overview/)
 * [Windows UI Library (WinUI) 3](https://learn.microsoft.com/windows/apps/winui/winui3/)
 
 We support most databases that are supported by Entity Framework Core, along with an in-memory store and LiteDb.  Support for additional database types is easily added through our flexible repository pattern.
@@ -27,7 +27,7 @@ Please take a look at the tutorials included in our [documentation].
 You can easily get started by using the `dotnet new` command to create a new datasync server.  The template pre-configured ASP.NET Core, Entity Framework Core, and the Datasync server libraries.  To install the template:
 
 ```dotnetcli
-dotnet new -i CommunityToolkit.Datasync.Server.Template.CSharp
+dotnet new install CommunityToolkit.Datasync.Server.Template.CSharp::11.0.0
 ```
 
 To create a project:
