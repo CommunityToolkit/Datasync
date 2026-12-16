@@ -84,7 +84,7 @@ internal static class DatasyncOperationExtensions
         OpenApiResponse response = new()
         {
             Description = description,
-            Content = new Dictionary<string, OpenApiMediaType>
+            Content = new Dictionary<string, IOpenApiMediaType>
             {
                 [JsonMediaType] = new OpenApiMediaType { Schema = schema }
             },
@@ -112,7 +112,7 @@ internal static class DatasyncOperationExtensions
     {
         operation.RequestBody = new OpenApiRequestBody
         {
-            Content = new Dictionary<string, OpenApiMediaType>
+            Content = new Dictionary<string, IOpenApiMediaType>
             {
                 [JsonMediaType] = new OpenApiMediaType()
                 {
