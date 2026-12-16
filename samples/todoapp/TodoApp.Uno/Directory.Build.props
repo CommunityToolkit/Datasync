@@ -3,6 +3,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+    <!-- Required by EF Core model building on trimmed/WebAssembly targets. -->
     <NullabilityInfoContextSupport>true</NullabilityInfoContextSupport>
     <!--
       Adding NoWarn to remove build warnings

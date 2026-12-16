@@ -6,12 +6,15 @@
     See https://aka.platform.uno/using-uno-sdk#implicit-packages for more information regarding the Implicit Packages.
   -->
   <ItemGroup>
-  </ItemGroup>
-  <ItemGroup>
     <PackageVersion Include="CommunityToolkit.Datasync.Client" Version="11.0.0" />
-    <!-- Force the SQLitePCLRaw 3.x line to resolve NU1903 (GHSA-2m69-gcr7-jv3q) floated by CommunityToolkit.Datasync.Client -> Microsoft.EntityFrameworkCore.Sqlite. See #492. -->
-    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
-    <PackageVersion Include="Refit" Version="8.0.0" />
-    <PackageVersion Include="System.IO.Packaging" Version="11.0.1" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
+    <!--
+      Align the transitive SkiaSharp package pulled by Uno.UI.App.Mcp 2.0.3 (4.151.1) on Windows Debug
+      builds with the SkiaSharp 4.156.0 assembly version referenced by Uno.UI.HotDesign 2.0.4 and
+      Uno.UI.App.Mcp 2.0.3 in Uno.Sdk 7.0.22 (resolves MSB3277 without suppressing it). Release builds
+      do not reference HotDesign/App.Mcp so this transitive pin has no effect there.
+    -->
+    <PackageVersion Include="SkiaSharp" Version="4.156.0" />
   </ItemGroup>
 </Project>

@@ -3,12 +3,13 @@ using Android.Runtime;
 using Uno.UI.Hosting;
 
 namespace TodoApp.Uno.Droid;
+
 [global::Android.App.ApplicationAttribute(
     Label = "@string/ApplicationName",
     Icon = "@mipmap/icon",
     LargeHeap = true,
     HardwareAccelerated = true,
-    Theme = "@style/AppTheme"
+    Theme = "@style/Theme.App.Starting"
 )]
 public class Application : global::Uno.UI.Runtime.Android.NativeApplication
 {
@@ -17,9 +18,10 @@ public class Application : global::Uno.UI.Runtime.Android.NativeApplication
     {
     }
 
-    protected override UnoPlatformHost CreateHost() => UnoPlatformHostBuilder.Create()
-        .App(() => new App())
-        .UseAndroid()
-        .Build();
+    protected override UnoPlatformHost CreateHost() =>
+        UnoPlatformHostBuilder.Create()
+            .App(() => new App())
+            .UseAndroid()
+            .Build();
 }
 
