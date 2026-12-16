@@ -12,7 +12,7 @@ namespace TodoApp.Uno.Droid;
     WindowSoftInputMode = SoftInput.AdjustNothing | SoftInput.StateHidden,
     Exported = true
 )]
-public class MainActivity : Uno.UI.Runtime.Android.ApplicationActivity
+public class MainActivity : global::Uno.UI.Runtime.Android.ApplicationActivity
 {
     protected override void OnCreate(Bundle? savedInstanceState)
     {
