@@ -221,7 +221,7 @@ For local development and integration testing without an Azure subscription, use
     ```
 
 !!! note "Emulator differences vs. Azure Cosmos DB"
-    The vNext emulator runs in **Gateway mode** only, does not enforce authentication or RBAC, accepts custom composite/range/spatial indexing policies as no-ops without enforcing them at query time, does not enforce live service `id` character restrictions (`/`, `\`, `?`, `#`) or RU throttling, and supports the API for NoSQL only (not Cosmos DB for MongoDB). Always validate composite indexes, authentication, Direct mode, and writes against a staging Azure Cosmos DB account before production deployment.
+    The vNext emulator differs from Azure Cosmos DB. See Microsoft's [feature support and limitations](https://learn.microsoft.com/azure/cosmos-db/emulator-linux#feature-support). Before deploying, also run your application's tests against a staging Azure Cosmos DB account configured like your intended target.
 
 ## Avoid Client-side evaluations
 
