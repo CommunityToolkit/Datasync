@@ -81,10 +81,7 @@ When constructing a query within a client, avoid the following:
 * Accessing date/time components such as year, day, or month.
 * The use of DateOnly and TimeOnly types.
 
-These are not supported by the LINQ provider for Cosmos EF Core.  Using them will result in a client-side evaluation.  Client-side evaluations have the following effects:
-
-* In v8.x and earlier, client-side evaluations read the entire dataset into memory to construct the appropriate filter.  This causes performance problems.
-* In v9.x and later, client-side evaluations are not supported and will result in a `400 Bad Request` or `500 Internal Server Error`.
+These are not supported by the LINQ provider for Cosmos EF Core.  Using them results in a client-side evaluation, which is not supported and returns a `400 Bad Request` or `500 Internal Server Error`.
 
 ## .NET 11.0
 
@@ -96,9 +93,6 @@ These are not supported by the LINQ provider for Cosmos EF Core.  Using them wil
     * **Map every property that must survive updates** in your EF Core model, or
     * **Use `CosmosClient` directly** (via `context.Database.GetCosmosClient()` or a custom repository) where raw JSON shape must be preserved.
     * **Test updates on a staging copy containing real production documents** and diff the raw JSON before and after writes.
-
-!!! note "Live Cosmos DB tests are not run in CI"
-    Datasync CI builds against `Microsoft.EntityFrameworkCore.Cosmos` `11.0.1` and runs unit tests, but live Azure Cosmos DB integration tests are skipped in CI (they require an external `COSMOS_CONNECTION_STRING`). You must verify your Cosmos models, queries, and writes against a staging Cosmos account before production cutover.
 
 ### `__jObject` removed and serialization switched to `System.Text.Json`
 
