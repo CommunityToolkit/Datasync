@@ -11,15 +11,10 @@ using Microsoft.OpenApi;
 namespace CommunityToolkit.Datasync.Server.OpenApi;
 
 /// <summary>
-/// The document transformer for the Datasync services.
+/// The operation transformer for the Datasync services.
 /// </summary>
 public class DatasyncOperationTransformer : IOpenApiOperationTransformer
 {
-    /// <summary>
-    /// The list of processed entity names (which are those we have added to the schema already).
-    /// </summary>
-    private readonly List<string> processedEntityNames = [];
-
     /// <inheritdoc />
     public async Task TransformAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
     {
@@ -32,7 +27,7 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
         // Ensure the operation is set up for modification.
         operation.Parameters ??= [];
 
-        string? actionName = context.Description.ActionDescriptor.RouteValues["action"];
+        _ = context.Description.ActionDescriptor.RouteValues.TryGetValue("action", out string? actionName);
         if (actionName?.StartsWith("Create", StringComparison.InvariantCultureIgnoreCase) == true)
         {
             await TransformCreateAsync(operation, context, cancellationToken).ConfigureAwait(false);
@@ -75,21 +70,42 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
         => context.Description.ActionDescriptor.FilterDescriptors.Any(fd => fd.Filter is DatasyncControllerAttribute);
 
     /// <summary>
-    /// Adds a schema for the given type if it is not already processed.
+    /// Retrieves the controller name for the operation being transformed.
+    /// </summary>
+    /// <param name="context">The transformer context.</param>
+    /// <returns>The controller name, or <c>null</c> if unavailable.</returns>
+    internal static string? GetControllerName(OpenApiOperationTransformerContext context)
+    {
+        if (context.Description.ActionDescriptor is ControllerActionDescriptor descriptor && !string.IsNullOrWhiteSpace(descriptor.ControllerName))
+        {
+            return descriptor.ControllerName;
+        }
+
+        return context.Description.ActionDescriptor.RouteValues.TryGetValue("controller", out string? controllerName)
+            ? controllerName
+            : null;
+    }
+
+    /// <summary>
+    /// Adds a schema for the given type to the current OpenAPI document if it is not already registered.
     /// </summary>
     /// <param name="context">The transformer context holding the OpenApi document.</param>
     /// <param name="entityType">The entity type to add.</param>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
     internal async Task AddSchemaIfNotProcessedAsync(OpenApiOperationTransformerContext context, Type entityType, CancellationToken cancellationToken)
     {
-        if (this.processedEntityNames.Contains(entityType.Name))
+        context.ThrowIfDocumentIsUnavailable();
+
+        string pagedSchemaName = $"{entityType.Name}Page";
+        IDictionary<string, IOpenApiSchema>? schemas = context.Document!.Components?.Schemas;
+        if (schemas is not null && schemas.ContainsKey(entityType.Name) && schemas.ContainsKey(pagedSchemaName))
         {
             return;
         }
 
         OpenApiSchema schema = await context.GetOrCreateSchemaAsync(entityType, cancellationToken: cancellationToken).ConfigureAwait(false);
         schema.SetSystemPropertiesReadonly();
-        _ = context.Document!.AddComponent(entityType.Name, schema);
+        _ = context.Document.AddComponent(entityType.Name, schema);
 
         Type pagedEntityType = typeof(PagedResult<>).MakeGenericType(entityType);
         OpenApiSchema pagedSchema = await context.GetOrCreateSchemaAsync(pagedEntityType, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -98,9 +114,7 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
         pagedSchema.SetSchemaPropertyReadonly("count");
         pagedSchema.SetSchemaPropertyReadonly("nextLink");
         pagedSchema.AdditionalPropertiesAllowed = false;
-        _ = context.Document.AddComponent($"{entityType.Name}Page", pagedSchema);
-
-        this.processedEntityNames.Add(entityType.Name);
+        _ = context.Document.AddComponent(pagedSchemaName, pagedSchema);
     }
 
     /// <summary>
@@ -156,6 +170,7 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
         Type entityType = GetEntityType(context);
         OpenApiSchemaReference schemaRef = await GetSchemaReferenceAsync(context, entityType, cancellationToken).ConfigureAwait(false);
 
+        operation.SetOperationMetadata(GetControllerName(context), "Create", $"Creates a new {entityType.Name} entity.");
         operation.AddRequestBody(schemaRef);
 
         operation.Responses ??= [];
@@ -180,6 +195,7 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
         operation.Parameters ??= [];
         operation.Responses ??= [];
 
+        operation.SetOperationMetadata(GetControllerName(context), "Delete", $"Deletes a {entityType.Name} entity by ID.");
         operation.Parameters.AddIfMatchHeader();
         operation.Parameters.AddIfUnmodifiedSinceHeader();
 
@@ -206,6 +222,7 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
         operation.Parameters ??= [];
         operation.Responses ??= [];
 
+        operation.SetOperationMetadata(GetControllerName(context), "Query", $"Queries {entityType.Name} entities using OData v4 query options.");
         operation.Parameters.AddBooleanQueryParameter("$count", "Whether to include the total count of items matching the query in the result");
         operation.Parameters.AddStringQueryParameter("$filter", "The filter to apply to the query");
         operation.Parameters.AddStringQueryParameter("$orderby", "The comma-separated list of ordering instructions to apply to the query");
@@ -233,6 +250,7 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
         operation.Parameters ??= [];
         operation.Responses ??= [];
 
+        operation.SetOperationMetadata(GetControllerName(context), "Read", $"Retrieves a {entityType.Name} entity by ID.");
         operation.Parameters.AddIncludeDeletedQuery();
         operation.Parameters.AddIfNoneMatchHeader();
         operation.Parameters.AddIfModifiedSinceHeader();
@@ -258,6 +276,7 @@ public class DatasyncOperationTransformer : IOpenApiOperationTransformer
         operation.Parameters ??= [];
         operation.Responses ??= [];
 
+        operation.SetOperationMetadata(GetControllerName(context), "Replace", $"Replaces an existing {entityType.Name} entity.");
         operation.AddRequestBody(schemaRef);
         operation.Parameters.AddIncludeDeletedQuery();
         operation.Parameters.AddIfMatchHeader();

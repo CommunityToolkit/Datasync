@@ -14,4 +14,8 @@
   <ItemGroup>
     <ProjectReference Include="..\CommunityToolkit.Datasync.Server\CommunityToolkit.Datasync.Server.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Include="buildTransitive\CommunityToolkit.Datasync.Server.OpenApi.targets" Pack="true" PackagePath="buildTransitive\" />
+  </ItemGroup>
 </Project>

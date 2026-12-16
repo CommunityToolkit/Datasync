@@ -9,7 +9,6 @@ using Microsoft.Extensions.Logging;
 namespace CommunityToolkit.Datasync.Server.OpenApi.Test.Service;
 
 [ExcludeFromCodeCoverage]
-[ApiExplorerSettings(IgnoreApi = false)]
 public abstract class ReadonlyTableController<TData> : TableController<TData> where TData : class, ITableData
 {
     [NonAction]
@@ -27,7 +26,6 @@ public abstract class ReadonlyTableController<TData> : TableController<TData> wh
 
 [Route("tables/kitchenreader")]
 [ExcludeFromCodeCoverage]
-[ApiExplorerSettings(IgnoreApi = false)]
 public class KitchenReaderController : ReadonlyTableController<KitchenSink>
 {
     public KitchenReaderController(ServiceDbContext context, ILogger<KitchenReaderController> logger) : base()
@@ -39,7 +37,6 @@ public class KitchenReaderController : ReadonlyTableController<KitchenSink>
 
 [Route("tables/kitchensink")]
 [ExcludeFromCodeCoverage]
-[ApiExplorerSettings(IgnoreApi = false)]
 public class KitchenSinkController : TableController<KitchenSink>
 {
     public KitchenSinkController(ServiceDbContext context, ILogger<KitchenSinkController> logger) : base()
@@ -51,11 +48,23 @@ public class KitchenSinkController : TableController<KitchenSink>
 
 [Route("tables/[controller]")]
 [ExcludeFromCodeCoverage]
-[ApiExplorerSettings(IgnoreApi = false)]
 public class TodoItemController : TableController<TodoItem>
 {
     public TodoItemController(ServiceDbContext context) : base()
     {
         Repository = new EntityTableRepository<TodoItem>(context);
     }
+}
+
+[Route("tables/ignored")]
+[ApiExplorerSettings(IgnoreApi = true)]
+[ExcludeFromCodeCoverage]
+public class IgnoredTableController : TableController<TodoItem>;
+
+[Route("plain")]
+[ExcludeFromCodeCoverage]
+public class PlainController : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get() => Ok();
 }

@@ -5,7 +5,6 @@
 using CommunityToolkit.Datasync.Server.OpenApi.Test.Service;
 using CommunityToolkit.Datasync.TestCommon;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -63,6 +62,20 @@ public class OpenApi_Tests
         }
 
         actualContent.Should().Be(expectedContent);
+
+        string repeatedContent = (await client.GetStringAsync("openapi/v1.json", TestContext.Current.CancellationToken)).NormalizeContent();
+        generatorRegex.Replace(repeatedContent, "", 1).Should().Be(actualContent);
+    }
+
+    [Fact]
+    public void PreservesExplicitOperationMetadata()
+    {
+        OpenApiOperation operation = new() { OperationId = "ListTodos", Summary = "List the current tasks." };
+
+        operation.SetOperationMetadata("TodoItem", "Query", "Queries TodoItem entities.");
+
+        operation.OperationId.Should().Be("ListTodos");
+        operation.Summary.Should().Be("List the current tasks.");
     }
 
     [Fact]
@@ -77,14 +90,14 @@ public class OpenApi_Tests
                 .UseStartup<ServiceStartup>()
                 .ConfigureServices(services =>
                 {
-                    services.Configure<OpenApiOptions>("v1", options => options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1);
+                    services.AddDatasyncOpenApi("v2", options => options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1);
                 });
         }).Build();
         await host.StartAsync(TestContext.Current.CancellationToken);
 
         TestServer server = host.GetTestServer();
         HttpClient client = server.CreateClient();
-        string actualContent = (await client.GetStringAsync("openapi/v1.json", TestContext.Current.CancellationToken)).NormalizeContent();
+        string actualContent = (await client.GetStringAsync("openapi/v2.json", TestContext.Current.CancellationToken)).NormalizeContent();
 
         using JsonDocument doc = JsonDocument.Parse(actualContent);
         doc.RootElement.GetProperty("openapi").GetString().Should().StartWith("3.1.");

@@ -34,7 +34,7 @@ internal class ServiceStartup
             optionsLifetime: ServiceLifetime.Singleton);
         services.AddDatasyncServices();
         services.AddControllers();
-        services.AddOpenApi(options => options.AddDatasyncTransformers());
+        services.AddDatasyncOpenApi();
     }
 
     public static void Configure(IApplicationBuilder builder)

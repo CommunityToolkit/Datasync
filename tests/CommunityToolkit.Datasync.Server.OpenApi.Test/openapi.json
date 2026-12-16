@@ -15,6 +15,8 @@
         "tags": [
           "KitchenReader"
         ],
+        "summary": "    The GET method is used to retrieve resource representation.  The resource is never modified.\nIn this case, an OData v4 query is accepted with the following options:\n    - $count is used to return a count of entities within the search parameters within the PagedResult response.\n- $filter is used to restrict the entities to be sent.\n- $orderby is used for ordering the entities to be sent.\n- $select is used to select which properties of the entities are sent.\n- $skip is used to skip some entities\n- $top is used to limit the number of entities returned.\n    In addition, the __includeDeleted parameter is used to decide whether to include soft-deleted items in the result.",
+        "operationId": "KitchenReader_Query",
         "parameters": [
           {
             "name": "$count",
@@ -97,10 +99,13 @@
         "tags": [
           "KitchenReader"
         ],
+        "summary": "Retrieves an entity from the repository.",
+        "operationId": "KitchenReader_Read",
         "parameters": [
           {
             "name": "id",
             "in": "path",
+            "description": "The ID of the entity to be returned.",
             "required": true,
             "schema": {
               "type": "string"
@@ -175,6 +180,8 @@
         "tags": [
           "KitchenSink"
         ],
+        "summary": "Creates a new entity in the repository.",
+        "operationId": "KitchenSink_Create",
         "requestBody": {
           "description": "The entity to process.",
           "content": {
@@ -271,6 +278,8 @@
         "tags": [
           "KitchenSink"
         ],
+        "summary": "    The GET method is used to retrieve resource representation.  The resource is never modified.\nIn this case, an OData v4 query is accepted with the following options:\n    - $count is used to return a count of entities within the search parameters within the PagedResult response.\n- $filter is used to restrict the entities to be sent.\n- $orderby is used for ordering the entities to be sent.\n- $select is used to select which properties of the entities are sent.\n- $skip is used to skip some entities\n- $top is used to limit the number of entities returned.\n    In addition, the __includeDeleted parameter is used to decide whether to include soft-deleted items in the result.",
+        "operationId": "KitchenSink_Query",
         "parameters": [
           {
             "name": "$count",
@@ -353,10 +362,13 @@
         "tags": [
           "KitchenSink"
         ],
+        "summary": "Requests that the repository deletes an entity or marks an entity as deleted (depending on the EnableSoftDelete option).",
+        "operationId": "KitchenSink_Delete",
         "parameters": [
           {
             "name": "id",
             "in": "path",
+            "description": "Tne ID of the entity to be deleted.",
             "required": true,
             "schema": {
               "type": "string"
@@ -365,7 +377,7 @@
           {
             "name": "If-Match",
             "in": "header",
-            "description": "ETag value to conditionally fetch the entity",
+            "description": "ETag value to conditionally modify or delete the entity",
             "schema": {
               "type": "string"
             }
@@ -373,7 +385,7 @@
           {
             "name": "If-Unmodified-Since",
             "in": "header",
-            "description": "Timestamp to conditionally fetch the entity",
+            "description": "Timestamp to conditionally modify or delete the entity",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -382,7 +394,7 @@
         ],
         "responses": {
           "204": {
-            "description": "No Content"
+            "description": "A NoContentResult when complete."
           },
           "400": {
             "description": "Bad Request"
@@ -449,10 +461,13 @@
         "tags": [
           "KitchenSink"
         ],
+        "summary": "Retrieves an entity from the repository.",
+        "operationId": "KitchenSink_Read",
         "parameters": [
           {
             "name": "id",
             "in": "path",
+            "description": "The ID of the entity to be returned.",
             "required": true,
             "schema": {
               "type": "string"
@@ -525,10 +540,13 @@
         "tags": [
           "KitchenSink"
         ],
+        "summary": "Replaces the value of an entity within the repository with new data.",
+        "operationId": "KitchenSink_Replace",
         "parameters": [
           {
             "name": "id",
             "in": "path",
+            "description": "The ID of the entity to be replaced.",
             "required": true,
             "schema": {
               "type": "string"
@@ -545,7 +563,7 @@
           {
             "name": "If-Match",
             "in": "header",
-            "description": "ETag value to conditionally fetch the entity",
+            "description": "ETag value to conditionally modify or delete the entity",
             "schema": {
               "type": "string"
             }
@@ -553,7 +571,7 @@
           {
             "name": "If-Unmodified-Since",
             "in": "header",
-            "description": "Timestamp to conditionally fetch the entity",
+            "description": "Timestamp to conditionally modify or delete the entity",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -664,6 +682,8 @@
         "tags": [
           "TodoItem"
         ],
+        "summary": "Creates a new entity in the repository.",
+        "operationId": "TodoItem_Create",
         "requestBody": {
           "description": "The entity to process.",
           "content": {
@@ -760,6 +780,8 @@
         "tags": [
           "TodoItem"
         ],
+        "summary": "    The GET method is used to retrieve resource representation.  The resource is never modified.\nIn this case, an OData v4 query is accepted with the following options:\n    - $count is used to return a count of entities within the search parameters within the PagedResult response.\n- $filter is used to restrict the entities to be sent.\n- $orderby is used for ordering the entities to be sent.\n- $select is used to select which properties of the entities are sent.\n- $skip is used to skip some entities\n- $top is used to limit the number of entities returned.\n    In addition, the __includeDeleted parameter is used to decide whether to include soft-deleted items in the result.",
+        "operationId": "TodoItem_Query",
         "parameters": [
           {
             "name": "$count",
@@ -842,10 +864,13 @@
         "tags": [
           "TodoItem"
         ],
+        "summary": "Requests that the repository deletes an entity or marks an entity as deleted (depending on the EnableSoftDelete option).",
+        "operationId": "TodoItem_Delete",
         "parameters": [
           {
             "name": "id",
             "in": "path",
+            "description": "Tne ID of the entity to be deleted.",
             "required": true,
             "schema": {
               "type": "string"
@@ -854,7 +879,7 @@
           {
             "name": "If-Match",
             "in": "header",
-            "description": "ETag value to conditionally fetch the entity",
+            "description": "ETag value to conditionally modify or delete the entity",
             "schema": {
               "type": "string"
             }
@@ -862,7 +887,7 @@
           {
             "name": "If-Unmodified-Since",
             "in": "header",
-            "description": "Timestamp to conditionally fetch the entity",
+            "description": "Timestamp to conditionally modify or delete the entity",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -871,7 +896,7 @@
         ],
         "responses": {
           "204": {
-            "description": "No Content"
+            "description": "A NoContentResult when complete."
           },
           "400": {
             "description": "Bad Request"
@@ -938,10 +963,13 @@
         "tags": [
           "TodoItem"
         ],
+        "summary": "Retrieves an entity from the repository.",
+        "operationId": "TodoItem_Read",
         "parameters": [
           {
             "name": "id",
             "in": "path",
+            "description": "The ID of the entity to be returned.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1014,10 +1042,13 @@
         "tags": [
           "TodoItem"
         ],
+        "summary": "Replaces the value of an entity within the repository with new data.",
+        "operationId": "TodoItem_Replace",
         "parameters": [
           {
             "name": "id",
             "in": "path",
+            "description": "The ID of the entity to be replaced.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1034,7 +1065,7 @@
           {
             "name": "If-Match",
             "in": "header",
-            "description": "ETag value to conditionally fetch the entity",
+            "description": "ETag value to conditionally modify or delete the entity",
             "schema": {
               "type": "string"
             }
@@ -1042,7 +1073,7 @@
           {
             "name": "If-Unmodified-Since",
             "in": "header",
-            "description": "Timestamp to conditionally fetch the entity",
+            "description": "Timestamp to conditionally modify or delete the entity",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -1295,6 +1326,7 @@
             "items": {
               "$ref": "#/components/schemas/KitchenSink"
             },
+            "description": "The list of entities to include in the response.",
             "readOnly": true
           },
           "count": {
@@ -1304,6 +1336,7 @@
               "integer",
               "string"
             ],
+            "description": "The count of all the entities to be returned by the search (without paging).",
             "format": "int32",
             "readOnly": true
           },
@@ -1312,10 +1345,12 @@
               "null",
               "string"
             ],
+            "description": "The arguments to retrieve the next page of items.  The client needs to prepend\nthe URI of the table to this.",
             "readOnly": true
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "A paged result with a specific type."
       },
       "TodoItem": {
         "type": "object",
@@ -1359,6 +1394,7 @@
             "items": {
               "$ref": "#/components/schemas/TodoItem"
             },
+            "description": "The list of entities to include in the response.",
             "readOnly": true
           },
           "count": {
@@ -1368,6 +1404,7 @@
               "integer",
               "string"
             ],
+            "description": "The count of all the entities to be returned by the search (without paging).",
             "format": "int32",
             "readOnly": true
           },
@@ -1376,10 +1413,12 @@
               "null",
               "string"
             ],
+            "description": "The arguments to retrieve the next page of items.  The client needs to prepend\nthe URI of the table to this.",
             "readOnly": true
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "A paged result with a specific type."
       }
     }
   },
