@@ -123,16 +123,17 @@ If that value is blank, stop and ask the user for an issue number before doing a
 
     `gh workflow run` runs at the remote's default branch unless a ref is given, so `--ref issues/$1` is required — without it you would be validating `main`, not this change.
 
-    Trigger every workflow relevant to what changed (more than one may apply):
+    Trigger every applicable pre-PR workflow (more than one may apply):
 
     - For library/test changes (`src/**`, `tests/**`), trigger `build-library.yml`.
-    - For sample changes (`samples/**`), trigger `build-samples.yml`.
     - For template changes (`templates/**`), trigger `build-template.yml`.
     - For docs changes (`docs/**`, `mkdocs.yml`, `mkdocs.shared.yml`, `mkdocs.production.yml`), trigger `build-docs.yml`.
 
+    Do not build samples locally or manually dispatch `build-samples.yml`. Manual dispatches have recurrent iOS runner failures; use the upstream PR's `Build Samples` run instead (step 13).
+
     `build-docs.yml`'s `deploy` job only runs for a `release` event, or for `workflow_dispatch` when `github.ref` starts with `refs/tags/`. Dispatching it with `--ref issues/$1` (a branch ref, not a tag) only runs its `build`/`validate` jobs — it is safe to dispatch from a feature branch and will never publish to the live GitHub Pages site. Do not pass a tag ref to `--ref` when dispatching `build-docs.yml` for pre-PR validation.
 
-    If none of the changed paths match any of the above, state that no CI workflow applies and continue with local test results only.
+    If none of the listed pre-PR workflows apply, proceed to PR creation without a manual dispatch.
 
     For each workflow triggered, dispatch it, then find and watch the resulting run:
 
@@ -144,15 +145,25 @@ If that value is blank, stop and ask the user for an issue number before doing a
     gh run watch "$RUN_ID" --repo adrianhall/CommunityToolkit-Datasync --exit-status
     ```
 
-    Sample builds can take several minutes per job (they run in parallel); do not assume a run is stuck before ~6-8 minutes. If any run fails, fix the problem (return to step 6) and repeat steps 8-11 before proceeding.
+    If any dispatched run fails, fix the problem (return to step 6) and repeat steps 8-11 before proceeding.
 
-12. If all triggered CI runs succeed, create a PR using the `gh` command for the change against the upstream `CommunityToolkit/Datasync` repository:
+12. Once all applicable pre-PR CI runs pass, create a PR against the upstream `CommunityToolkit/Datasync` repository. Do not wait for a pre-PR sample run:
 
     ```sh
     gh pr create --repo CommunityToolkit/Datasync --head adrianhall:issues/$1 --base main --title "feat: implement issue summary" --body "Closes #$1"
     ```
 
     Follow best practices for conventional commits when creating the body of the PR.  Consider using a body file when quoting is going to be an issue for the shell.
+
+13. If `Build Samples` applies, monitor the workflow triggered by the PR.
+
+    `Build Samples` runs for changes under `samples/**`, `src/**`, and other paths listed in `.github/workflows/build-samples.yml`. Watch the upstream PR, not a run on the fork:
+
+    ```sh
+    gh pr checks <pr-url> --watch
+    ```
+
+    Verify the jobs for the affected samples and the `All samples built` aggregation job. A full run typically takes around 6 minutes. If a fix is needed, push it to the same branch and monitor the new PR run; do not manually dispatch the workflow.
 
 ## Worktree Cleanup
 
@@ -165,6 +176,6 @@ When done, report:
 - Issue number, branch name, and worktree path.
 - Summary of implementation.
 - Local tests run and their results.
-- CI workflows dispatched, their run URLs, and outcomes (or why none applied).
+- PR URL, CI run URLs and outcomes, including `Build Samples` on the PR when applicable.
 - Any skipped verification with reasons.
 - Any follow-up issues discovered.
