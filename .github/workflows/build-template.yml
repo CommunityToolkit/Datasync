@@ -2,11 +2,11 @@ name: Build Templates
 
 on:
   push:
-    branches: [ main ]
-    paths: [ 'templates/**', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt', '.github/scripts/pack-candidate-packages.sh', '.github/scripts/smoke-test-template.sh' ]
+    branches: [ main, '11.0.0' ]
+    paths: [ 'templates/**', 'src/**', 'Directory.Packages.props', 'global.json', 'tools/GetBuildVersion.psm1', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt', '.github/scripts/pack-candidate-packages.sh', '.github/scripts/smoke-test-template.sh' ]
   pull_request:
     branches: [ main, '11.0.0' ]
-    paths: [ 'templates/**', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt', '.github/scripts/pack-candidate-packages.sh', '.github/scripts/smoke-test-template.sh' ]
+    paths: [ 'templates/**', 'src/**', 'Directory.Packages.props', 'global.json', 'tools/GetBuildVersion.psm1', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt', '.github/scripts/pack-candidate-packages.sh', '.github/scripts/smoke-test-template.sh' ]
   release:
     types: [ published ]
   workflow_dispatch:

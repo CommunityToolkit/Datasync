@@ -43,7 +43,8 @@ public sealed partial class TodoListPage : Page
     private readonly Queue<NotificationEventArgs> notifications = new();
     private NotificationEventArgs? currentNotification;
 
-    private static Visibility ToVisibility(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+    // Instance method for x:Bind compatibility across WinUI and Uno XAML generators.
+    public Visibility ToVisibility(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
 
     internal void PublishNotification(object? sender, NotificationEventArgs args)
     {

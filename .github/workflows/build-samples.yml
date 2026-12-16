@@ -86,7 +86,7 @@ jobs:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           if ! jq -e 'all(.[]; . == "success")' <<< "$RESULTS" >/dev/null; then
-            echo "One or more required sample jobs did not succeed."
+            echo "One or more required sample jobs did not succeed: $RESULTS"
             exit 1
           fi
           echo "All samples built successfully."

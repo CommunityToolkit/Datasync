@@ -44,9 +44,6 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Configure toolkit candidate feed
-        uses: ./.github/actions/datasync-candidate-feed
-
       - name: Install Java for Android
         uses: actions/setup-java@v5
         with:
@@ -55,6 +52,9 @@ jobs:
 
       - name: Install Android workload
         run: dotnet workload install android --version 11.0.101.1
+
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
 
       - name: Restore Uno project (Android TFM only)
         # NOTE: 'dotnet restore' has no -f|--framework option (-f means --force there, unlike
@@ -88,11 +88,11 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Configure toolkit candidate feed
-        uses: ./.github/actions/datasync-candidate-feed
-
       - name: Install iOS workload
         run: dotnet workload install ios --version 11.0.101.1
+
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
 
       - name: Restore Uno project (iOS TFM only)
         run: dotnet restore ${{ env.UnoProjectFile }} -p:TargetFramework=${{ env.iOSTargetFramework }} -r iossimulator-arm64
@@ -144,11 +144,11 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Configure toolkit candidate feed
-        uses: ./.github/actions/datasync-candidate-feed
-
       - name: Install WebAssembly build tools workload
         run: dotnet workload install wasm-tools --version 11.0.101.1
+
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
 
       - name: Restore Uno project (Browser WebAssembly TFM only)
         run: dotnet restore ${{ env.UnoProjectFile }} -p:TargetFramework=${{ env.BrowserWasmTargetFramework }}
