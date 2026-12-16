@@ -4,7 +4,7 @@ on:
   workflow_call:
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.101'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
   DOTNET_NOLOGO: true
   # Debug (not Release): this is a build-only compile sanity check, never published/shipped.
@@ -29,6 +29,9 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
 
       - name: Restore dependencies
         run: dotnet restore ${{ env.SolutionFile }}

@@ -4,7 +4,7 @@ on:
   workflow_call:
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.101'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
   DOTNET_NOLOGO: true
   # Debug (not Release): this is a build-only compile sanity check, never published/shipped.
@@ -17,7 +17,7 @@ env:
   # Debug for consistency, even on heads where it isn't currently an issue.
   DOTNET_CONFIGURATION: 'Debug'
   # NOTE: This sample's solution (TodoApp.Avalonia.sln) also contains Android and iOS heads
-  # (net10.0-android / net10.0-ios). Only the shared and Desktop (net10.0) projects are built
+  # (net11.0-android / net11.0-ios). Only the shared and Desktop (net11.0) projects are built
   # directly here, not the full .sln - the Android and iOS heads are built by their own jobs
   # below, each restoring/building its own project directly so only the workload needed for
   # that head is installed on that runner.
@@ -41,6 +41,9 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
 
       - name: Restore shared project
         run: dotnet restore ${{ env.SharedProjectFile }}
@@ -72,8 +75,17 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
+
+      - name: Install Java for Android
+        uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '21'
+
       - name: Install Android workload
-        run: dotnet workload install android
+        run: dotnet workload install android --version 11.0.101.1
 
       - name: Restore Android project
         run: dotnet restore ${{ env.AndroidProjectFile }}
@@ -85,51 +97,30 @@ jobs:
           --no-restore
 
   ios:
-    # iOS builds require Xcode, which is only available on macOS runners.
-    # Pinned to macos-26 (rather than macos-latest) so the Xcode toolchain doesn't change
-    # underneath us when the macos-latest label moves. macos-26 replaced the previous
-    # (older) macOS image because macOS arm64 jobs on that image repeatedly failed to acquire
-    # a runner due to capacity constraints (see
-    # https://github.com/CommunityToolkit/Datasync/issues/622).
-    #
-    # The workload set and Xcode are pinned together (see WorkloadSetVersion and
-    # RequiredXcodeVersion below). See https://github.com/CommunityToolkit/Datasync/issues/627.
-    runs-on: macos-26
+    # Pin Xcode and the workload set together: 11.0.101.1 ships the iOS 27.2 SDK.
+    runs-on: xcode-27
     env:
-      # `dotnet workload install ios` with no `--version` resolves the newest published
-      # workload set, which can move to an iOS SDK pack that needs an Xcode that isn't on the
-      # runner image yet. As of workload set 10.0.115 that's Microsoft.iOS.Sdk.net10.0_27.2, which
-      # requires Xcode 27.2 (macos-26 only has Xcode 26.x), and the build fails with
-      # "This version of .NET for iOS requires Xcode 27.2". Workload set 10.0.112 is the newest
-      # set on the 26.x pack line (Microsoft.iOS.Sdk.net10.0_26.5, 26.5.10318), which requires
-      # Xcode 26.6 - the macos-26 default today, selected explicitly (see the "Select Xcode" step
-      # below) so a future change of the image default does not silently break the pairing.
-      # Sets 10.0.113 and later move to the 27.x pack line. `--version` pins only this job's
-      # `dotnet workload install` invocation and the `restore`/`build` steps that follow it in
-      # the same runner - it's intentionally not a repo-wide global.json pin, which would
-      # force every `dotnet` invocation in the whole repo (including samples with no workload
-      # dependency at all) to require this exact workload version to already be installed,
-      # breaking them on a fresh runner. Move to the 27.x pack line together with Xcode 27 once
-      # it is available on a standard runner image.
-      WorkloadSetVersion: '10.0.112'
-      RequiredXcodeVersion: '26.6'
+      RequiredXcodeVersion: '27.2'
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
       - name: Select Xcode ${{ env.RequiredXcodeVersion }}
-        # Pin the Xcode the pinned iOS workload (see WorkloadSetVersion above) requires, rather
-        # than relying on the image default. Xcode 26.6 is already installed on the image, so
-        # this just makes the selection explicit instead of installing anything extra.
-        run: sudo xcode-select -s /Applications/Xcode_${{ env.RequiredXcodeVersion }}.app
+        run: |
+          sudo xcode-select -s /Applications/Xcode_${{ env.RequiredXcodeVersion }}.app
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
+
       - name: Install iOS workload
-        run: dotnet workload install ios --version ${{ env.WorkloadSetVersion }}
+        run: dotnet workload install ios --version 11.0.101.1
 
       - name: Restore iOS project
         run: dotnet restore ${{ env.iOSProjectFile }}

@@ -2,17 +2,32 @@ name: Build Samples
 
 on:
   push:
-    branches: [ main ]
-    paths: [ 'samples/**', 'global.json', '.github/workflows/build-samples*.yml' ]
+    branches: [ main, '11.0.0' ]
+    paths: [ 'samples/**', 'global.json', 'src/**', 'Directory.Packages.props', '.github/workflows/build-samples*.yml', '.github/actions/datasync-candidate-feed/**', '.github/scripts/pack-candidate-packages.sh' ]
   pull_request:
-    branches: [ main ]
-    paths: [ 'samples/**', 'global.json', '.github/workflows/build-samples*.yml' ]
+    branches: [ main, '11.0.0' ]
+    paths: [ 'samples/**', 'global.json', 'src/**', 'Directory.Packages.props', '.github/workflows/build-samples*.yml', '.github/actions/datasync-candidate-feed/**', '.github/scripts/pack-candidate-packages.sh' ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  pack-candidates:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.101'
+      - name: Pack toolkit candidates
+        run: bash .github/scripts/pack-candidate-packages.sh "$RUNNER_TEMP/datasync-candidates"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: datasync-candidates
+          path: ${{ runner.temp }}/datasync-candidates/*.nupkg
+          if-no-files-found: error
+
   datasync-server:
     uses: ./.github/workflows/build-samples-datasync-server.yml
 
@@ -20,24 +35,31 @@ jobs:
     uses: ./.github/workflows/build-samples-datasync-server-cosmosdb.yml
 
   todoapp-mvc:
+    needs: pack-candidates
     uses: ./.github/workflows/build-samples-todoapp-mvc.yml
 
   todoapp-blazor-wasm:
+    needs: pack-candidates
     uses: ./.github/workflows/build-samples-todoapp-blazor-wasm.yml
 
   todoapp-tutorial:
+    needs: pack-candidates
     uses: ./.github/workflows/build-samples-todoapp-tutorial.yml
 
   todoapp-avalonia:
+    needs: pack-candidates
     uses: ./.github/workflows/build-samples-todoapp-avalonia.yml
 
   todoapp-windows:
+    needs: pack-candidates
     uses: ./.github/workflows/build-samples-todoapp-windows.yml
 
   todoapp-maui:
+    needs: pack-candidates
     uses: ./.github/workflows/build-samples-todoapp-maui.yml
 
   todoapp-uno:
+    needs: pack-candidates
     uses: ./.github/workflows/build-samples-todoapp-uno.yml
 
   # Single aggregation point so branch protection only needs to require one check,
@@ -46,6 +68,7 @@ jobs:
     name: All samples built
     if: always()
     needs:
+      - pack-candidates
       - datasync-server
       - datasync-server-cosmosdb
       - todoapp-mvc
@@ -59,9 +82,11 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Check sample build results
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          if [ "${{ contains(needs.*.result, 'failure') }}" = "true" ] || [ "${{ contains(needs.*.result, 'cancelled') }}" = "true" ]; then
-            echo "One or more sample builds failed."
+          if ! jq -e 'all(.[]; . == "success")' <<< "$RESULTS" >/dev/null; then
+            echo "One or more required sample jobs did not succeed."
             exit 1
           fi
           echo "All samples built successfully."

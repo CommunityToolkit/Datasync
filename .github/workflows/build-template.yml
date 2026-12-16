@@ -3,22 +3,21 @@ name: Build Templates
 on:
   push:
     branches: [ main ]
-    paths: [ 'templates/**', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt' ]
+    paths: [ 'templates/**', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt', '.github/scripts/pack-candidate-packages.sh', '.github/scripts/smoke-test-template.sh' ]
   pull_request:
-    branches: [ main ]
-    paths: [ 'templates/**', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt' ]
+    branches: [ main, '11.0.0' ]
+    paths: [ 'templates/**', '.github/workflows/build-template.yml', '.github/workflows/SignedTemplateFileList.txt', '.github/scripts/pack-candidate-packages.sh', '.github/scripts/smoke-test-template.sh' ]
   release:
     types: [ published ]
   workflow_dispatch:
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.x'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
   DOTNET_NOLOGO: true
   DOTNET_CONFIGURATION: 'Release'
   NuGetDirectory: ${{ github.workspace }}/nuget
-  SolutionFile: 'Datasync Solution.sln'
-  BASE_VERSION: '10.0.0'
+  BASE_VERSION: '11.0.0'
 
 permissions:
   pull-requests: write
@@ -31,6 +30,19 @@ jobs:
     permissions:
       pull-requests: write
       contents: read
+
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2025-CU2-ubuntu-22.04
+        env:
+          ACCEPT_EULA: 'Y'
+          # Throwaway credentials for the job-local service container only.
+          MSSQL_SA_PASSWORD: 'Template-Smoke!123'
+        ports:
+          - 1433/tcp
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Template-Smoke!123' -C -Q 'SELECT 1'"
+          --health-interval 5s --health-timeout 5s --health-retries 30
 
     steps:
       - name: Checkout Repository
@@ -45,7 +57,9 @@ jobs:
           # release's tag name directly instead of relying on ref resolution for that event.
           $refString = if ($env:GITHUB_EVENT_NAME -eq 'release') { "refs/tags/$($env:RELEASE_TAG_NAME)" } else { $env:GITHUB_REF }
           Write-Host "GitHub Reference = $refString"
-          $version = GetBuildVersion -BaseVersion $env:BASE_VERSION -VersionString $refString -BuildNumber $env:GITHUB_RUN_NUMBER
+          # Issue numbers are not version numbers.
+          $versionRef = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $refString -like 'refs/heads/issues/*') { 'refs/heads/main' } else { $refString }
+          $version = GetBuildVersion -BaseVersion $env:BASE_VERSION -VersionString $versionRef -BuildNumber $env:GITHUB_RUN_NUMBER
           echo "BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf-8 -Append
           Write-Host "BUILD_VERSION=$version"
         shell: pwsh
@@ -69,6 +83,17 @@ jobs:
           --configuration ${{ env.DOTNET_CONFIGURATION }} 
           --output ${{ env.NuGetDirectory }}
           -p:PackageVersion="$BUILD_VERSION"
+
+      - name: Pack toolkit candidates
+        run: bash .github/scripts/pack-candidate-packages.sh "$RUNNER_TEMP/datasync-candidates" "$BUILD_VERSION"
+
+      - name: Smoke-test generated server
+        env:
+          ConnectionStrings__DefaultConnection: "Server=127.0.0.1,${{ job.services.sqlserver.ports['1433'] }};Database=TemplateSmokeTest;User ID=sa;Password=Template-Smoke!123;TrustServerCertificate=True"
+        run: >-
+          bash .github/scripts/smoke-test-template.sh
+          "$NuGetDirectory/CommunityToolkit.Datasync.Server.Template.CSharp.$BUILD_VERSION.nupkg"
+          "$RUNNER_TEMP/datasync-candidates"
 
       - name: Upload NuGet packages
         uses: actions/upload-artifact@v7

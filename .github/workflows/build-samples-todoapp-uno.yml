@@ -4,7 +4,7 @@ on:
   workflow_call:
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.101'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
   DOTNET_NOLOGO: true
   # Debug (not Release): this is a build-only compile sanity check, never published/shipped.
@@ -13,19 +13,23 @@ env:
   # Debug to avoid that overhead consistently, even where it isn't currently an issue.
   DOTNET_CONFIGURATION: 'Debug'
   # TodoApp.Uno.csproj is a single Uno.Sdk project with a multi-head TargetFrameworks list
-  # (net10.0-android;net10.0-ios;net10.0-windows10.0.26100;
-  # net10.0-browserwasm;net10.0-desktop). No single runner can build every head (mobile heads
+  # (net11.0-android;net11.0-ios;net11.0-windows10.0.26100;
+  # net11.0-browserwasm;net11.0-desktop). No single runner can build every head (mobile heads
   # need Android/iOS workloads, the Windows head needs windows-latest, etc.), so each job below
   # restores/builds one head at a time, scoped via the MSBuild TargetFramework property.
-  UnoProjectFile: 'samples/todoapp/TodoApp.Uno/TodoApp.Uno/TodoApp.Uno.csproj'
-  AndroidTargetFramework: 'net10.0-android'
-  iOSTargetFramework: 'net10.0-ios'
-  WindowsTargetFramework: 'net10.0-windows10.0.26100'
-  BrowserWasmTargetFramework: 'net10.0-browserwasm'
-  DesktopTargetFramework: 'net10.0-desktop'
+  UnoProjectFile: 'TodoApp.Uno/TodoApp.Uno.csproj'
+  AndroidTargetFramework: 'net11.0-android'
+  iOSTargetFramework: 'net11.0-ios'
+  WindowsTargetFramework: 'net11.0-windows10.0.26100'
+  BrowserWasmTargetFramework: 'net11.0-browserwasm'
+  DesktopTargetFramework: 'net11.0-desktop'
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: samples/todoapp/TodoApp.Uno
 
 jobs:
   android:
@@ -40,8 +44,17 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
+
+      - name: Install Java for Android
+        uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '21'
+
       - name: Install Android workload
-        run: dotnet workload install android
+        run: dotnet workload install android --version 11.0.101.1
 
       - name: Restore Uno project (Android TFM only)
         # NOTE: 'dotnet restore' has no -f|--framework option (-f means --force there, unlike
@@ -56,51 +69,30 @@ jobs:
           --no-restore
 
   ios:
-    # The iOS build requires Xcode, which is only available on macOS runners.
-    # Pinned to macos-26 (rather than macos-latest) so the Xcode toolchain doesn't change
-    # underneath us when the macos-latest label moves. macos-26 replaced the previous
-    # (older) macOS image because macOS arm64 jobs on that image repeatedly failed to acquire
-    # a runner due to capacity constraints (see
-    # https://github.com/CommunityToolkit/Datasync/issues/622).
-    #
-    # The workload set and Xcode are pinned together (see WorkloadSetVersion and
-    # RequiredXcodeVersion below). See https://github.com/CommunityToolkit/Datasync/issues/627.
-    runs-on: macos-26
+    # Pin Xcode and the workload set together: 11.0.101.1 ships the iOS 27.2 SDK.
+    runs-on: xcode-27
     env:
-      # `dotnet workload install ios` with no `--version` resolves the newest published
-      # workload set, which can move to an iOS SDK pack that needs an Xcode that isn't on the
-      # runner image yet. As of workload set 10.0.115 that's Microsoft.iOS.Sdk.net10.0_27.2, which
-      # requires Xcode 27.2 (macos-26 only has Xcode 26.x), and the build fails with
-      # "This version of .NET for iOS requires Xcode 27.2". Workload set 10.0.112 is the newest
-      # set on the 26.x pack line (Microsoft.iOS.Sdk.net10.0_26.5, 26.5.10318), which requires
-      # Xcode 26.6 - the macos-26 default today, selected explicitly (see the "Select Xcode" step
-      # below) so a future change of the image default does not silently break the pairing.
-      # Sets 10.0.113 and later move to the 27.x pack line. `--version` pins only this job's
-      # `dotnet workload install` invocation and the `restore`/`build` steps that follow it in
-      # the same runner - it's intentionally not a repo-wide global.json pin, which would
-      # force every `dotnet` invocation in the whole repo (including samples with no workload
-      # dependency at all) to require this exact workload version to already be installed,
-      # breaking them on a fresh runner. Move to the 27.x pack line together with Xcode 27 once
-      # it is available on a standard runner image.
-      WorkloadSetVersion: '10.0.112'
-      RequiredXcodeVersion: '26.6'
+      RequiredXcodeVersion: '27.2'
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
       - name: Select Xcode ${{ env.RequiredXcodeVersion }}
-        # Pin the Xcode the pinned iOS workload (see WorkloadSetVersion above) requires, rather
-        # than relying on the image default. Xcode 26.6 is already installed on the image, so
-        # this just makes the selection explicit instead of installing anything extra.
-        run: sudo xcode-select -s /Applications/Xcode_${{ env.RequiredXcodeVersion }}.app
+        run: |
+          sudo xcode-select -s /Applications/Xcode_${{ env.RequiredXcodeVersion }}.app
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
+
       - name: Install iOS workload
-        run: dotnet workload install ios --version ${{ env.WorkloadSetVersion }}
+        run: dotnet workload install ios --version 11.0.101.1
 
       - name: Restore Uno project (iOS TFM only)
         run: dotnet restore ${{ env.UnoProjectFile }} -p:TargetFramework=${{ env.iOSTargetFramework }}
@@ -122,6 +114,9 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
 
       - name: Restore Uno project (Windows TFM only)
         run: dotnet restore ${{ env.UnoProjectFile }} -p:TargetFramework=${{ env.WindowsTargetFramework }}
@@ -145,8 +140,11 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
+
       - name: Install WebAssembly build tools workload
-        run: dotnet workload install wasm-tools
+        run: dotnet workload install wasm-tools --version 11.0.101.1
 
       - name: Restore Uno project (Browser WebAssembly TFM only)
         run: dotnet restore ${{ env.UnoProjectFile }} -p:TargetFramework=${{ env.BrowserWasmTargetFramework }}
@@ -169,6 +167,9 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Configure toolkit candidate feed
+        uses: ./.github/actions/datasync-candidate-feed
 
       - name: Restore Uno project (Desktop TFM only)
         run: dotnet restore ${{ env.UnoProjectFile }} -p:TargetFramework=${{ env.DesktopTargetFramework }}

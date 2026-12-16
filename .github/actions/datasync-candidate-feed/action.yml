@@ -1,0 +1,26 @@
+name: Configure Datasync candidate feed
+description: Restore Datasync packages from this workflow run, not the public feed.
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: datasync-candidates
+        path: ${{ runner.temp }}/datasync-candidates
+    - shell: pwsh
+      run: |
+        $feed = [System.Security.SecurityElement]::Escape((Join-Path $env:RUNNER_TEMP 'datasync-candidates'))
+        @"
+        <configuration>
+          <packageSources>
+            <clear />
+            <add key="candidates" value="$feed" />
+            <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+          </packageSources>
+          <packageSourceMapping>
+            <packageSource key="candidates"><package pattern="CommunityToolkit.Datasync.*" /></packageSource>
+            <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+          </packageSourceMapping>
+        </configuration>
+        "@ | Set-Content -Path (Join-Path $env:GITHUB_WORKSPACE 'samples/NuGet.Config')
+        "NUGET_PACKAGES=$(Join-Path $env:RUNNER_TEMP 'datasync-sample-packages')" >> $env:GITHUB_ENV
