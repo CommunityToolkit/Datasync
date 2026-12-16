@@ -26,9 +26,6 @@ Use the `OfflineDbContext` as the base for your offline storage:
         }
     }
 
-!!! note "SQLite package versions"
-    The default EF Core 11 graph already brings SQLitePCLRaw 3.x. If you pinned the bundle to work around `NU1903` on Datasync 10.x, review the [SQLite migration guidance](../server/db/sqlite.md#net-110) before removing or changing that pin.
-
 !!! warning
     Sqlite stores DateTimeOffset using a second accuracy by default. We strongly recommend using [a ValueConverter](https://learn.microsoft.com/ef/core/modeling/value-conversions?tabs=data-annotations) to store date/time values.
 
@@ -366,6 +363,17 @@ If you also use named filtered queries, reset their tokens with `ResetDeltaToken
 
 Pulling again does not remove records that were never uploaded or that no longer match your query. If you need to rebuild the local table, clear its entities before pulling and save those local deletions with `addToQueue: false` so they are not sent to the server. Pause background synchronization while running these steps as one workflow.
 
+## SQLite native bundles
+
+`OfflineDbContext` stores its data through `Microsoft.EntityFrameworkCore.Sqlite`, so the SQLite native library your app loads is determined by the `SQLitePCLRaw` bundle in your package graph.
+
+* **Required version:** The EF Core 11 SQLite provider requires `SQLitePCLRaw.*` **3.0.5 or later**. It resolves `SQLitePCLRaw.bundle_e_sqlite3` `3.0.5` (with `SQLitePCLRaw.core` `3.0.5` and native `SQLite` `3.53.4`) by default.
+* **Remove older pins:** On Datasync 10.x, apps commonly pinned `SQLitePCLRaw.bundle_e_sqlite3` to a `3.x` version to work around the `NU1903` audit warning ([GHSA-2m69-gcr7-jv3q](https://github.com/advisories/GHSA-2m69-gcr7-jv3q), [issue #492](https://github.com/CommunityToolkit/Datasync/issues/492)). On Datasync 11.0.0 that pin is no longer needed — remove `2.x` and older `3.x` pins from your project files and `Directory.Packages.props`, where they can cause `NU1605` downgrade errors. Keep the pin only while the project stays on 10.x.
+* **Custom bundles:** `CommunityToolkit.Datasync.Client` always references `Microsoft.EntityFrameworkCore.Sqlite`, which brings `bundle_e_sqlite3`. If you use `Microsoft.EntityFrameworkCore.Sqlite.Core` with system SQLite, SQLCipher, or another native build, note that the `SQLitePCLRaw` 2.x bundles `bundle_sqlite3`, `bundle_winsqlite3`, `bundle_e_sqlcipher`, `bundle_green`, and `bundle_e_sqlite3mc` were discontinued in 3.0. Use a 3.x provider such as `SQLitePCLRaw.provider.sqlite3` or `SQLite3MC.PCLRaw.bundle` with explicit `SQLitePCL.raw.SetProvider(...)` initialization, and confirm the intended provider wins over the bundled `e_sqlite3`. See the [SQLitePCLRaw 3.0 release notes](https://github.com/ericsink/SQLitePCL.raw/blob/main/v3.md), [SQLitePCLRaw encryption options](https://github.com/ericsink/SQLitePCL.raw/wiki/SQLite-encryption-options-for-use-with-SQLitePCLRaw), and [Custom SQLite versions](https://learn.microsoft.com/dotnet/standard/data/sqlite/custom-versions).
+* **Legacy platforms:** `Microsoft.Data.Sqlite` 11.0 dropped `.NET Framework`, and `SQLitePCLRaw` 3.x dropped UWP and classic Xamarin native binaries. This only affects solutions that share SQLite helper libraries with older, non-Datasync projects.
+
+Verify the packages that actually resolve for every target framework and RID you ship (`dotnet list package --include-transitive` or `obj/project.assets.json`), and test native SQLite loading on each architecture. Compiling for a platform does not prove the native library loads on the device.
+
 ## Upgrade an existing offline database to .NET 11
 
 Upgrade a representative copy of an existing database in place before shipping:
@@ -373,4 +381,4 @@ Upgrade a representative copy of an existing database in place before shipping:
 1. Stop writes and take a consistent SQLite backup (for example, use SQLite's backup API or close all connections before copying). Verify you can restore the backup. A copy of the main file alone can omit committed data still in the WAL.
 2. Preserve local data, pending writes (`DatasyncOperationsQueue`), and incremental pull checkpoints (`DatasyncDeltaTokens`). If practical, push pending operations before upgrading; do not discard queues or delete the database as a generic migration or rollback step.
 3. Apply your app's migrations to the copy and regenerate compiled models if you use them. `EnsureCreatedAsync()` is for initial creation, not upgrading an existing schema. Keep timestamp precision and converter formats compatible, or migrate stored values explicitly.
-4. Verify pending inserts, edits and deletes still push, incremental pulls resume, and conflicts are handled. Check resolved [SQLite bundles](../server/db/sqlite.md#net-110) and native loading on each shipped RID. Local library tests do not validate your schema, custom bundle, or devices.
+4. Verify pending inserts, edits and deletes still push, incremental pulls resume, and conflicts are handled. Check the resolved [SQLite native bundle](#sqlite-native-bundles) and native loading on each shipped RID. Local library tests do not validate your schema, custom bundle, or devices.

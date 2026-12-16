@@ -32,4 +32,4 @@ builder.Services.AddOpenApi(options =>
 });
 ```
 
-If your tooling needs **3.0**, evaluate `OpenApiSpecVersion.OpenApi3_0` with your actual consumers, or use the separately tested [Swashbuckle](swashbuckle.md) or [NSwag](nswag.md) integrations. Before rollout, regenerate a client and verify entity and paging schemas as well as concurrency headers; downstream generators are not tested by Datasync.
+If your tooling needs **3.0**, evaluate `OpenApiSpecVersion.OpenApi3_0` with your actual consumers, or use the [Swashbuckle](swashbuckle.md) or [NSwag](nswag.md) integrations.
