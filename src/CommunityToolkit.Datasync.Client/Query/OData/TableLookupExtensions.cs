@@ -159,7 +159,7 @@ internal static class TableLookupExtensions
             case ConstantType.UnsignedLong:
                 return $"{value}L";
             case ConstantType.StringArray:
-                IEnumerable<string> stringArray = ((IEnumerable<string>)value).Select(x => $"'{x}'");
+                IEnumerable<string> stringArray = ((IEnumerable<string>)value).Select(x => $"'{x?.Replace("'", "''")}'");
                 return $"({string.Join(",", stringArray)})";
             case ConstantType.Date:
                 formattedString = ((DateOnly)value).ToString(DateOnlyFormat);

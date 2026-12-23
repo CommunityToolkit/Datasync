@@ -552,6 +552,27 @@ public class Integration_Query_Tests(ServiceApplicationFactory factory) : Servic
         );
     }
 
+    [Fact]
+    public async Task MovieQueryTest_StringArrayContains_WithSingleQuote()
+    {
+        string[] titles = ["Schindler's List", "Pan's Labyrinth"];
+        DatasyncServiceClient<ClientMovie> client = GetMovieClient();
+        List<ClientMovie> results = await client.AsQueryable().Where(m => titles.Contains(m.Title)).ToListAsync(TestContext.Current.CancellationToken);
+        results.Select(m => m.Title).Should().BeEquivalentTo(titles);
+    }
+
+    [Fact]
+    public async Task KitchenSinkQueryTest_StringArrayContains_WithNull()
+    {
+        SeedKitchenSinkWithCountryData();
+        string[] comparison = ["IT", null];
+        await KitchenSinkQueryTest(
+            x => x.Where(m => comparison.Contains(m.Id)),
+            1,
+            ["IT"]
+        );
+    }
+
     #region Base Tests
     private async Task MovieQueryTest(
         Func<IDatasyncQueryable<ClientMovie>, IDatasyncQueryable<ClientMovie>> query, 
