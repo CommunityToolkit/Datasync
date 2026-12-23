@@ -75,6 +75,14 @@ public class TableLookup_Tests
     }
 
     [Fact]
+    public void ToODataString_ConstantNode_StringArray()
+    {
+        ConstantNode node = new(new string[] { "A", "O'Brien", "'", "" });
+        string actual = node.ToODataString();
+        actual.Should().Be("('A','O''Brien','''','')");
+    }
+
+    [Fact]
     public void ToODataString_ConstantNode_Unknown()
     {
         Point p = new();
