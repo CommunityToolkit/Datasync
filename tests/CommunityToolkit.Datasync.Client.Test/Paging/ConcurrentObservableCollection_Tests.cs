@@ -57,6 +57,25 @@ public class ConcurrentObservableCollection_Tests
     }
 
     [Fact]
+    public void ReplaceAll_QueryOverSelf_KeepsMatchingItems()
+    {
+        List<InMemoryMovie> expected = this.movies.Where(m => m.Id == "id-001").ToList();
+        this.movies.ReplaceAll(this.movies.Where(m => m.Id == "id-001"));
+        this.movies.Should().Equal(expected);
+        this.collectionChangedCallCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void ReplaceAll_SourceThrows_LeavesCollectionUnchanged()
+    {
+        List<InMemoryMovie> expected = this.movies.ToList();
+        Action act = () => this.movies.ReplaceAll(expected.Select<InMemoryMovie, InMemoryMovie>(_ => throw new ApplicationException()));
+        act.Should().Throw<ApplicationException>();
+        this.movies.Should().Equal(expected);
+        this.collectionChangedCallCount.Should().Be(0);
+    }
+
+    [Fact]
     public void AddRange_Null_Throws()
     {
         Action act = () => _ = this.movies.AddRange(null);
@@ -82,6 +101,16 @@ public class ConcurrentObservableCollection_Tests
         actual.Should().BeTrue();
         this.movies.Should().HaveCount(20).And.BeEquivalentTo(d1.Concat(d2));
         this.collectionChangedCallCount.Should().Be(2);
+    }
+
+    [Fact]
+    public void AddRange_QueryOverSelf_AddsItems()
+    {
+        List<InMemoryMovie> original = this.movies.ToList();
+        bool actual = this.movies.AddRange(this.movies.Where(m => m.Id == "id-001"));
+        actual.Should().BeTrue();
+        this.movies.Should().Equal(original.Concat(original.Where(m => m.Id == "id-001")));
+        this.collectionChangedCallCount.Should().Be(1);
     }
 
     [Fact]

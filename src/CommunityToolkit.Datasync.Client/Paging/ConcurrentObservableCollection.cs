@@ -41,11 +41,14 @@ public class ConcurrentObservableCollection<T> : ObservableCollection<T>
     public void ReplaceAll(IEnumerable<T> collection)
     {
         ArgumentNullException.ThrowIfNull(collection);
+
+        // Take a snapshot first, since the source may be a deferred query over this collection.
+        T[] items = [.. collection];
         try
         {
             this.suppressNotification = true;
             Clear();
-            foreach (T? item in collection)
+            foreach (T? item in items)
             {
                 Add(item);
             }
@@ -66,11 +69,14 @@ public class ConcurrentObservableCollection<T> : ObservableCollection<T>
     public bool AddRange(IEnumerable<T> collection)
     {
         ArgumentNullException.ThrowIfNull(collection);
+
+        // Take a snapshot first, since the source may be a deferred query over this collection.
+        T[] items = [.. collection];
         bool changed = false;
         try
         {
             this.suppressNotification = true;
-            foreach (T? item in collection)
+            foreach (T? item in items)
             {
                 Add(item);
                 changed = true;
