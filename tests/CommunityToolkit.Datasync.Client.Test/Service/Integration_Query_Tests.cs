@@ -5,6 +5,7 @@
 using CommunityToolkit.Datasync.Client.Test.Helpers;
 using CommunityToolkit.Datasync.TestCommon.Databases;
 using CommunityToolkit.Datasync.TestCommon.Models;
+using System.Globalization;
 
 namespace CommunityToolkit.Datasync.Client.Test.Service;
 
@@ -571,6 +572,27 @@ public class Integration_Query_Tests(ServiceApplicationFactory factory) : Servic
             1,
             ["IT"]
         );
+    }
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("th-TH")]
+    [InlineData("fa-IR")]
+    public async Task MovieQueryTest_DateOnly_IgnoresCurrentCulture(string culture)
+    {
+        CultureInfo currentCulture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo(culture);
+        try
+        {
+            DateOnly comparison = new(1994, 10, 14);
+            DatasyncServiceClient<ClientMovie> client = GetMovieClient();
+            List<ClientMovie> results = await client.AsQueryable().Where(m => m.ReleaseDate == comparison).ToListAsync(TestContext.Current.CancellationToken);
+            results.Should().NotBeEmpty().And.OnlyContain(m => m.ReleaseDate == comparison);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = currentCulture;
+        }
     }
 
     #region Base Tests
