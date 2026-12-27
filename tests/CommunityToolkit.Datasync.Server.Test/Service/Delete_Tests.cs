@@ -26,6 +26,22 @@ public class Delete_Tests(ServiceApplicationFactory factory) : ServiceTest(facto
         serverEntity.Should().BeNull();
     }
 
+    [Fact]
+    public async Task Delete_WithMultipleIfMatchValues_Works()
+    {
+        this.factory.ResetInMemoryMovies();
+        InMemoryMovie existingMovie = this.factory.GetRandomMovie();
+
+        HttpRequestMessage request = new(HttpMethod.Delete, $"{this.factory.MovieEndpoint}/{existingMovie.Id}");
+        request.Headers.Add("If-Match", $"\"dGVzdA==\", \"{Convert.ToBase64String(existingMovie.Version)}\"");
+
+        HttpResponseMessage response = await this.client.SendAsync(request, TestContext.Current.CancellationToken);
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        InMemoryMovie serverEntity = this.factory.GetServerEntityById<InMemoryMovie>(existingMovie.Id);
+        serverEntity.Should().BeNull();
+    }
+
     [Theory]
     [InlineData("If-Match", null, HttpStatusCode.NoContent)]
     [InlineData("If-Match", "\"dGVzdA==\"", HttpStatusCode.PreconditionFailed)]

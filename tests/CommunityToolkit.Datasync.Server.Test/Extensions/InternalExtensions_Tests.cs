@@ -120,6 +120,8 @@ public class InternalExtensions_Tests
     [InlineData("geT", "If-Modified-Since", earlierTestDate, false)]
     [InlineData("GEt", "If-Unmodified-Since", laterTestDate, false)]
     [InlineData("Post", "If-Match", matchingETag, true)]
+    [InlineData("Post", "If-Match", matchingETag + ", " + nonMatchingETag, true)]
+    [InlineData("Post", "If-Match", nonMatchingETag + ", " + matchingETag, true)]
     [InlineData("post", "If-None-Match", nonMatchingETag, false)]
     [InlineData("poST", "If-Modified-Since", earlierTestDate, false)]
     [InlineData("POst", "If-Unmodified-Since", laterTestDate, false)]

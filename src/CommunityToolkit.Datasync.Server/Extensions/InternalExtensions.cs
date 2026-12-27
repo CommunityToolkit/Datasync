@@ -189,7 +189,7 @@ internal static class InternalExtensions
             throw isFetch ? new HttpException(StatusCodes.Status304NotModified) : new HttpException(StatusCodes.Status412PreconditionFailed) { Payload = entity };
         }
 
-        version = headers.IfMatch.SingleOrDefault()?.ToByteArray() ?? [];
+        version = headers.IfMatch.FirstOrDefault(e => e.Matches(entity.Version))?.ToByteArray() ?? [];
     }
 
     /// <summary>
