@@ -7,14 +7,14 @@
     <DotNetVersion>11.0.1</DotNetVersion>
     <EFCoreVersion>11.0.1</EFCoreVersion>
     <TestContainersVersion>4.17.0</TestContainersVersion>
-    <ODataVersion>8.4.4</ODataVersion>
+    <ODataVersion>8.5.2</ODataVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="AutoMapper" Version="16.3.0" />
     <PackageVersion Include="AwesomeAssertions" Version="9.6.0" />
     <PackageVersion Include="LiteDB" Version="5.0.21" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="$(DotNetVersion)" />
-    <!-- Held on 9.x / OData 8.4.x per #594 until ASP.NET Core OData 10 GA -->
+    <!-- Held on 9.x / OData 8.5.x per #594 until ASP.NET Core OData 10 GA -->
     <PackageVersion Include="Microsoft.AspNetCore.OData" Version="9.7.1" />
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="$(DotNetVersion)" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.64.0" />
@@ -26,7 +26,7 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="$(EFCoreVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="$(DotNetVersion)" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
-    <!-- Retained transitive pin: keeps Microsoft.OData.Core and Microsoft.OData.Edm aligned with Microsoft.Spatial $(ODataVersion) -->
+    <!-- Keeps Microsoft.OData.Core and Microsoft.OData.Edm aligned with Microsoft.Spatial $(ODataVersion) -->
     <PackageVersion Include="Microsoft.OData.Core" Version="$(ODataVersion)" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.101" />
     <PackageVersion Include="Microsoft.Spatial" Version="$(ODataVersion)" />
