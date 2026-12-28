@@ -305,7 +305,9 @@ public abstract partial class OfflineDbContext : DbContext
         }
 
         _ = await SaveChangesAsync(true, true, cancellationToken).ConfigureAwait(false);
-        using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
+
+        // The pull operation manager takes the synchronization lock when it writes to the database.
+        using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
 
         foreach (PullRequest pullRequest in pullRequests)
         {
@@ -368,6 +370,7 @@ public abstract partial class OfflineDbContext : DbContext
         CheckDisposed();
         DefaultDeltaTokenStore.ValidateQueryId(queryId);
 
+        using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
         using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
         await DeltaTokenStore.ResetDeltaTokenAsync(queryId, cancellationToken).ConfigureAwait(false);
     }
@@ -526,6 +529,9 @@ public abstract partial class OfflineDbContext : DbContext
     /// </exception>
     public int SaveChanges(bool acceptAllChangesOnSuccess, bool addToQueue)
     {
+        using IDisposable? syncLock = addToQueue
+            ? Task.Run(() => LockManager.AcquireSynchronizationLockAsync()).GetAwaiter().GetResult()
+            : null;
         if (addToQueue)
         {
             QueueManager.UpdateOperationsQueue();
@@ -655,6 +661,9 @@ public abstract partial class OfflineDbContext : DbContext
     /// <exception cref="OperationCanceledException">If the <see cref="CancellationToken" /> is canceled.</exception>
     public async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, bool addToQueue, CancellationToken cancellationToken = default)
     {
+        using IDisposable? syncLock = addToQueue
+            ? await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false)
+            : null;
         if (addToQueue)
         {
             await QueueManager.UpdateOperationsQueueAsync(cancellationToken).ConfigureAwait(false);

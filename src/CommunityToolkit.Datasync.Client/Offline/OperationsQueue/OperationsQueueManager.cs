@@ -262,6 +262,7 @@ internal class OperationsQueueManager : IOperationsQueueManager
         this._context.CheckDisposed();
         ArgumentNullException.ThrowIfNull(predicate);
 
+        using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
         using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
 
         List<EntityEntry<DatasyncOperation>> trackedEntries = ChangeTracker
@@ -317,6 +318,7 @@ internal class OperationsQueueManager : IOperationsQueueManager
         _ = await this._context.SaveChangesAsync(acceptAllChangesOnSuccess: true, cancellationToken).ConfigureAwait(false);
 
         // Lock against other synchronization events.
+        using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
         using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
 
         // Determine the list of queued operations in scope.
@@ -639,6 +641,7 @@ internal class OperationsQueueManager : IOperationsQueueManager
     /// </summary>
     /// <remarks>
     /// This method calls the async version in a thread pool.  Prefer the async version to avoid deadlock issues.
+    /// The caller must hold the synchronization lock until the changes are saved.
     /// </remarks>
     public void UpdateOperationsQueue()
         => Task.Run(() => UpdateOperationsQueueAsync()).GetAwaiter().GetResult();
@@ -646,12 +649,15 @@ internal class OperationsQueueManager : IOperationsQueueManager
     /// <summary>
     /// Iterates through each of the changes in the dataset to add each change to the operations queue (asynchronously).
     /// </summary>
+    /// <remarks>
+    /// The caller must hold the synchronization lock until the changes are saved, so that a pull can't miss
+    /// an operation that has been created but is not in the database yet.
+    /// </remarks>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
     /// <returns>A task that runs asynchronously.</returns>
     public async Task UpdateOperationsQueueAsync(CancellationToken cancellationToken = default)
     {
         this._context.CheckDisposed();
-        using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
 
         long sequenceId = await GetLastSequenceIdAsync(cancellationToken).ConfigureAwait(false);
         List<EntityEntry> entitiesInScope = GetChangedEntitiesInScope();

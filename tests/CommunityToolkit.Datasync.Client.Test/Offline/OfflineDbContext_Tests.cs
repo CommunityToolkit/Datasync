@@ -15,6 +15,8 @@ using CommunityToolkit.Datasync.TestCommon.Databases;
 using CommunityToolkit.Datasync.TestCommon.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Net;
 
 using TestData = CommunityToolkit.Datasync.TestCommon.TestData;
@@ -1941,6 +1943,159 @@ public class OfflineDbContext_Tests : BaseTest
 
         await resetTask;
         this.context.DatasyncDeltaTokens.AsNoTracking().Should().BeEmpty();
+    }
+    #endregion
+
+    #region Saving during a pull
+    [Fact]
+    public async Task SaveChangesAsync_WhilePullWaitsForService_DoesNotWait()
+    {
+        using SqliteConnection connection = CreateAndOpenConnection();
+        TaskCompletionSource requestStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource allowResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using TestDbContext pullContext = CreateGatedContext(connection, requestStarted, allowResponse, CreatePage(1, 1));
+        await using TestDbContext saveContext = CreateContext(connection);
+
+        Task<PullResult> pullTask = pullContext.Movies.PullAsync(TestContext.Current.CancellationToken);
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        try
+        {
+            saveContext.Movies.Add(new ClientMovie(TestData.Movies.BlackPanther) { Id = "local" });
+            await saveContext.SaveChangesAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            allowResponse.SetResult();
+        }
+
+        _ = await pullTask;
+        saveContext.DatasyncOperationsQueue.AsNoTracking().Should().ContainSingle(o => o.ItemId == "local");
+    }
+
+    [Fact]
+    public async Task SaveChangesAsync_WhilePullWaitsForService_WhenNotSavingPerPage_Waits()
+    {
+        using SqliteConnection connection = CreateAndOpenConnection();
+        TaskCompletionSource requestStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource allowResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using TestDbContext pullContext = CreateGatedContext(connection, requestStarted, allowResponse, CreatePage(1, 1));
+        await using TestDbContext saveContext = CreateContext(connection);
+
+        PullOptions options = new() { SaveAfterEveryServiceRequest = false };
+        Task<PullResult> pullTask = pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        saveContext.Movies.Add(new ClientMovie(TestData.Movies.BlackPanther) { Id = "local" });
+        Task<int> saveTask = saveContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        Task winner = await Task.WhenAny(saveTask, Task.Delay(100, TestContext.Current.CancellationToken));
+        winner.Should().NotBeSameAs(saveTask);
+
+        allowResponse.SetResult();
+        (await pullTask).IsSuccessful.Should().BeTrue();
+        _ = await saveTask;
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenRowIsSavedDuringRequest_DoesNotOverwriteItOrMoveDeltaToken()
+    {
+        using SqliteConnection connection = CreateAndOpenConnection();
+        Page<ClientMovie> page = CreatePage(1, 1);
+        string id = page.Items.Single().Id;
+
+        await using TestDbContext saveContext = CreateContext(connection);
+        saveContext.Movies.Add(new ClientMovie(TestData.Movies.BlackPanther) { Id = id, Title = "before" });
+        await saveContext.SaveChangesAsync(true, false, TestContext.Current.CancellationToken);
+
+        TaskCompletionSource requestStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource allowResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using TestDbContext pullContext = CreateGatedContext(connection, requestStarted, allowResponse, page);
+        Task<PullResult> pullTask = pullContext.Movies.PullAsync(TestContext.Current.CancellationToken);
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        try
+        {
+            saveContext.Movies.Single().Title = "local edit";
+            await saveContext.SaveChangesAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            allowResponse.SetResult();
+        }
+
+        PullResult result = await pullTask;
+        result.IsSuccessful.Should().BeFalse();
+        saveContext.Movies.AsNoTracking().Single().Title.Should().Be("local edit");
+        saveContext.DatasyncOperationsQueue.AsNoTracking().Should().ContainSingle(o => o.ItemId == id);
+        saveContext.DatasyncDeltaTokens.AsNoTracking().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PushAsync_WhilePullWaitsForService_Waits()
+    {
+        using SqliteConnection connection = CreateAndOpenConnection();
+        TaskCompletionSource requestStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource allowResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using TestDbContext pullContext = CreateGatedContext(connection, requestStarted, allowResponse, CreatePage(1, 1));
+        await using TestDbContext pushContext = CreateContext(connection);
+
+        Task<PullResult> pullTask = pullContext.Movies.PullAsync(TestContext.Current.CancellationToken);
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Task<PushResult> pushTask = pushContext.Movies.PushAsync(TestContext.Current.CancellationToken);
+        Task winner = await Task.WhenAny(pushTask, Task.Delay(100, TestContext.Current.CancellationToken));
+        winner.Should().NotBeSameAs(pushTask);
+
+        allowResponse.SetResult();
+        (await pullTask).IsSuccessful.Should().BeTrue();
+        (await pushTask).IsSuccessful.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenPageFailsLocally_DoesNotSkipItsRowsOnNextPull()
+    {
+        FailOnceInterceptor interceptor = new("bad");
+        await using TestDbContext pullContext = CreateContext(o => o.AddInterceptors(interceptor));
+        ClientMovie[] movies = CreatePage(3).Items.OrderBy(m => m.UpdatedAt).ToArray();
+        movies[1].Id = "bad";
+        pullContext.Handler.AddResponse(HttpStatusCode.OK, new Page<ClientMovie>() { Items = movies[..2], Count = 3, NextLink = "$skip=2" });
+        pullContext.Handler.AddResponse(HttpStatusCode.OK, new Page<ClientMovie>() { Items = movies[2..], Count = 3 });
+
+        PullResult first = await pullContext.Movies.PullAsync(TestContext.Current.CancellationToken);
+
+        first.IsSuccessful.Should().BeFalse();
+        pullContext.Movies.AsNoTracking().Select(m => m.Id).Should().BeEquivalentTo([movies[0].Id]);
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(movies[0].UpdatedAt!.Value.ToUnixTimeMilliseconds());
+    }
+
+    private static TestDbContext CreateGatedContext(SqliteConnection connection, TaskCompletionSource requestStarted, TaskCompletionSource allowResponse, Page<ClientMovie> page)
+    {
+        TestDbContext context = CreateContext(connection);
+        context.Configurator = optionsBuilder =>
+        {
+            GatedHandler gatedHandler = new(requestStarted, allowResponse, () => GetResponse(DatasyncSerializer.Serialize(page), HttpStatusCode.OK));
+            optionsBuilder.UseHttpClient(new HttpClient(gatedHandler) { BaseAddress = new Uri("https://test.zumo.net") });
+        };
+        return context;
+    }
+
+    /// <summary>
+    /// Fails the first database read that looks for the given entity ID.
+    /// </summary>
+    private sealed class FailOnceInterceptor(string id) : DbCommandInterceptor
+    {
+        private bool failed;
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (!this.failed && command.CommandText.StartsWith("SELECT") && command.Parameters.Cast<DbParameter>().Any(p => id.Equals(p.Value)))
+            {
+                this.failed = true;
+                throw new InvalidOperationException("Simulated failure");
+            }
+
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
     #endregion
 

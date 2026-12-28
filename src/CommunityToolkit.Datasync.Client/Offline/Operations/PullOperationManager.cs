@@ -11,6 +11,7 @@ using CommunityToolkit.Datasync.Client.Threading;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
@@ -23,8 +24,9 @@ namespace CommunityToolkit.Datasync.Client.Offline.Operations;
 /// The internals of a single pull operation.
 /// </summary>
 /// <remarks>
-/// The synchronization lock is already assumed to be in place.  The internals do not do
-/// interim saves of data.
+/// The operation lock is already assumed to be in place.  The synchronization lock is taken here, and is not
+/// held during service requests when each page is saved as it arrives.  This allows other contexts to save
+/// changes while a pull is waiting for the service.
 /// </remarks>
 /// <param name="context">The <see cref="OfflineDbContext"/> to use for saving data</param>
 /// <param name="synchronizableTypes">The list of synchronizable types that the pull operation should support.</param>
@@ -53,14 +55,41 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
         ArgumentValidationException.ThrowIfNotValid(pullOptions, nameof(pullOptions));
         PullResult result = new();
 
+        // Without a save per page, changes stay in memory until the end, so the lock has to cover the whole pull.
+        bool savePerPage = pullOptions.SaveAfterEveryServiceRequest;
+        using IDisposable? pullLock = savePerPage
+            ? null
+            : await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
+
+        // Queries that must not process any more pages.  A later page would move the delta-token past rows that
+        // were not stored, and those rows would never be requested again.
+        ConcurrentDictionary<string, bool> stoppedQueries = new();
+
         QueueHandler<PullResponse> databaseUpdateQueue = new(1, async pullResponse =>
         {
+            if (stoppedQueries.ContainsKey(pullResponse.QueryId))
+            {
+                return;
+            }
+
             EntityMetadata? currentMetadata = null;
+            IDisposable? pageLock = null;
 
             try
             {
                 if (pullResponse.Items.Any())
                 {
+                    if (savePerPage)
+                    {
+                        pageLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    // A local change may have been saved since the pull started.  Don't overwrite it.
+                    if (await context.QueueManager.CountOperationsInQueueAsync(pullResponse.EntityType, cancellationToken).ConfigureAwait(false) > 0)
+                    {
+                        throw new DatasyncException($"There are still pending operations in queue for table '{pullResponse.EntityType.Name}'.");
+                    }
+
                     DateTimeOffset lastSynchronization = await DeltaTokenStore.GetDeltaTokenAsync(pullResponse.QueryId, cancellationToken).ConfigureAwait(false);
                     foreach (object item in pullResponse.Items)
                     {
@@ -116,9 +145,10 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                         currentMetadata = null;
                     }
 
-                    if (pullOptions.SaveAfterEveryServiceRequest)
+                    if (savePerPage)
                     {
                         _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
+                        pageLock?.Dispose();
                     }
 
                     context.SendSynchronizationEvent(new SynchronizationEventArgs()
@@ -150,6 +180,13 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                 // An exception is thrown in the local processing section of the pull operation.  We can't
                 // handle it properly, so we add it to the result and send a synchronization event to allow
                 // the developer to capture the exception.
+                _ = stoppedQueries.TryAdd(pullResponse.QueryId, true);
+                if (savePerPage)
+                {
+                    RevertUnsavedChanges();
+                }
+
+                pageLock?.Dispose();
                 result.AddLocalException(currentMetadata, ex);
                 context.SendSynchronizationEvent(new SynchronizationEventArgs()
                 {
@@ -159,6 +196,10 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     Exception = ex,
                     EntityMetadata = currentMetadata
                 });
+            }
+            finally
+            {
+                pageLock?.Dispose();
             }
         });
 
@@ -206,7 +247,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
                     databaseUpdateQueue.Enqueue(new PullResponse(pullRequest.EntityType, pullRequest.QueryId, page.Items, totalCount, itemsProcessed, completed));
                 }
-                while (!completed);
+                while (!completed && !stoppedQueries.ContainsKey(pullRequest.QueryId));
             }
             catch (DatasyncPullException ex)
             {
@@ -247,8 +288,32 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
         await serviceRequestQueue.WhenComplete();
         await databaseUpdateQueue.WhenComplete();
+
+        using IDisposable? finalLock = savePerPage
+            ? await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false)
+            : null;
         _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
         return result;
+    }
+
+    /// <summary>
+    /// Reverts tracked changes that have not been saved.  The previous pages are already saved, so this only
+    /// affects the page that failed, and stops half of it being saved later.
+    /// </summary>
+    private void RevertUnsavedChanges()
+    {
+        foreach (EntityEntry entry in context.ChangeTracker.Entries().ToList())
+        {
+            if (entry.State is EntityState.Added)
+            {
+                entry.State = EntityState.Detached;
+            }
+            else if (entry.State is EntityState.Modified or EntityState.Deleted)
+            {
+                entry.CurrentValues.SetValues(entry.OriginalValues);
+                entry.State = EntityState.Unchanged;
+            }
+        }
     }
 
     /// <summary>
