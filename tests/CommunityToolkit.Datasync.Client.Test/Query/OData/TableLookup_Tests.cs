@@ -5,6 +5,7 @@
 using CommunityToolkit.Datasync.Client.Query.Linq;
 using CommunityToolkit.Datasync.Client.Query.OData;
 using System.Drawing;
+using System.Globalization;
 
 namespace CommunityToolkit.Datasync.Client.Test.Query.OData;
 
@@ -80,6 +81,45 @@ public class TableLookup_Tests
         ConstantNode node = new(new string[] { "A", "O'Brien", "'", "" });
         string actual = node.ToODataString();
         actual.Should().Be("('A','O''Brien','''','')");
+    }
+
+    public static TheoryData<string, object, string> CultureSensitiveConstants()
+    {
+        // th-TH and fa-IR use a non-Gregorian calendar, fi-FI uses '.' as the time separator, and
+        // sv-SE uses U+2212 as the negative sign.
+        string[] cultures = ["en-US", "fi-FI", "sv-SE", "th-TH", "fa-IR"];
+        TheoryData<string, object, string> data = [];
+        foreach (string culture in cultures)
+        {
+            data.Add(culture, -42, "-42");
+            data.Add(culture, (short)-42, "-42");
+            data.Add(culture, (sbyte)-42, "-42");
+            data.Add(culture, -42L, "-42L");
+            data.Add(culture, new DateOnly(2024, 3, 21), "cast(2024-03-21,Edm.Date)");
+            data.Add(culture, new TimeOnly(13, 14, 15, 678), "cast(13:14:15.678,Edm.TimeOfDay)");
+            data.Add(culture, new DateTime(2024, 3, 21, 13, 14, 15, 678, DateTimeKind.Utc), "cast(2024-03-21T13:14:15.678Z,Edm.DateTimeOffset)");
+            data.Add(culture, new DateTimeOffset(2024, 3, 21, 13, 14, 15, 678, TimeSpan.Zero), "cast(2024-03-21T13:14:15.678Z,Edm.DateTimeOffset)");
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(CultureSensitiveConstants), DisableDiscoveryEnumeration = true)]
+    public void ToODataString_ConstantNode_IgnoresCurrentCulture(string culture, object value, string expected)
+    {
+        CultureInfo currentCulture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo(culture);
+        try
+        {
+            ConstantNode node = new(value);
+            string actual = node.ToODataString();
+            actual.Should().Be(expected);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = currentCulture;
+        }
     }
 
     [Fact]

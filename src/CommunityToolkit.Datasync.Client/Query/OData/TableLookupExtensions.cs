@@ -153,25 +153,25 @@ internal static class TableLookupExtensions
             case ConstantType.Short:
             case ConstantType.UnsignedShort:
             case ConstantType.SignedByte:
-                return $"{value}";
+                return string.Create(CultureInfo.InvariantCulture, $"{value}");
             case ConstantType.Long:
             case ConstantType.UnsignedInt:
             case ConstantType.UnsignedLong:
-                return $"{value}L";
+                return string.Create(CultureInfo.InvariantCulture, $"{value}L");
             case ConstantType.StringArray:
                 IEnumerable<string> stringArray = ((IEnumerable<string>)value).Select(x => $"'{x?.Replace("'", "''")}'");
                 return $"({string.Join(",", stringArray)})";
             case ConstantType.Date:
-                formattedString = ((DateOnly)value).ToString(DateOnlyFormat);
+                formattedString = ((DateOnly)value).ToString(DateOnlyFormat, CultureInfo.InvariantCulture);
                 return $"cast({formattedString},Edm.Date)";
             case ConstantType.TimeOfDay:
-                formattedString = ((TimeOnly)value).ToString(TimeOnlyFormat);
+                formattedString = ((TimeOnly)value).ToString(TimeOnlyFormat, CultureInfo.InvariantCulture);
                 return $"cast({formattedString},Edm.TimeOfDay)";
             case ConstantType.DateTime:
-                formattedString = new DateTimeOffset(((DateTime)value).ToUniversalTime()).ToString(DateTimeFormat);
+                formattedString = new DateTimeOffset(((DateTime)value).ToUniversalTime()).ToString(DateTimeFormat, CultureInfo.InvariantCulture);
                 return $"cast({formattedString},Edm.DateTimeOffset)";
             case ConstantType.DateTimeOffset:
-                formattedString = ((DateTimeOffset)value).ToUniversalTime().ToString(DateTimeFormat);
+                formattedString = ((DateTimeOffset)value).ToUniversalTime().ToString(DateTimeFormat, CultureInfo.InvariantCulture);
                 return $"cast({formattedString},Edm.DateTimeOffset)";
             case ConstantType.Guid:
                 formattedString = string.Format("{0:D}", (Guid)value);
