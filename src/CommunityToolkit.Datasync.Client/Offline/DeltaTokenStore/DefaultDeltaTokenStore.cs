@@ -71,7 +71,12 @@ internal class DefaultDeltaTokenStore(OfflineDbContext context) : IDeltaTokenSto
         else if (deltaToken.Value != unixms)
         {
             deltaToken.Value = unixms;
-            _ = context.DatasyncDeltaTokens.Update(deltaToken);
+
+            // Update() changes an entity that has not been saved yet from Added to Modified, which then fails to save.
+            if (context.Entry(deltaToken).State is not EntityState.Added)
+            {
+                _ = context.DatasyncDeltaTokens.Update(deltaToken);
+            }
         }
 
         return false;

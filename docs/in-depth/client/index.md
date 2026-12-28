@@ -288,8 +288,6 @@ As with the push operations, you can optionally specify a `PullOptions` object f
 * `ParallelOperations` specifies how many entity types are pulled in parallel.
 * `SaveAfterEveryServiceRequest` ensures `SaveChanges()` is called after every service request (default); otherwise it is only called at the end of the pull operation.
 
-While `SaveAfterEveryServiceRequest` is `true`, other contexts can save changes while the pull is waiting for the service.  If a change is saved for an entity type that is still being pulled, the pull stops for that entity type before the next page is stored, and the result contains a local exception.  Push the change and pull again to continue from the last stored page.  When it is `false`, saves in other contexts wait until the pull has finished.
-
 !!! warning
     The context is not thread-safe.  For that reason, service requests are done in parallel, but database updates are done sequentially.  This is normally not a problem because the service requests take much longer than the local database updates.
 

@@ -20,14 +20,6 @@ internal static class LockManager
     internal const string synchronizationLockName = "synclock";
 
     /// <summary>
-    /// The name of the shared lock that stops two sync operations (push, pull, reset, discard) from overlapping.
-    /// </summary>
-    /// <remarks>
-    /// When both locks are needed, always acquire this one before the synchronization lock.
-    /// </remarks>
-    internal const string operationLockName = "oplock";
-
-    /// <summary>
     /// The underlying async lock dictionary to use.
     /// </summary>
     internal static Lazy<AsyncLockDictionary> lockDictionary = new(() => new AsyncLockDictionary());
@@ -48,13 +40,4 @@ internal static class LockManager
     /// <returns>An <see cref="IDisposable"/> that can be used to release the lock.</returns>
     internal static Task<IDisposable> AcquireSynchronizationLockAsync(CancellationToken cancellationToken = default)
         => AcquireLockAsync(synchronizationLockName, cancellationToken);
-
-    /// <summary>
-    /// Acquire a disposable lock that is held for the whole of a sync operation, including its service requests.
-    /// Saving changes does not need this lock, so a save is not blocked by it.
-    /// </summary>
-    /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
-    /// <returns>An <see cref="IDisposable"/> that can be used to release the lock.</returns>
-    internal static Task<IDisposable> AcquireOperationLockAsync(CancellationToken cancellationToken = default)
-        => AcquireLockAsync(operationLockName, cancellationToken);
 }
