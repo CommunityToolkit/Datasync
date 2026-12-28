@@ -13,12 +13,12 @@ so it can be found easily).
 
 ## 🐛 Fix a Bug <a name="bug"></a>
 
-If you find any bug, you can help the community by [submitting an issue]. Once the issue is filed, you can fix the bug by creating
+If you find any bug, you can help the community by [submitting an issue]. Every issue must state whether you use the Datasync library and whether AI was used to find the bug. Once the issue is filed, you can fix the bug by creating
 a pull request (PR) against this repository.  Your fix, if accepted, will be included in the next release of the library.
 
 ## 📬 Add New Feature <a name="feature"></a>
 
-* To contribute a new feature, fill out the [Feature Request Template] and provide detailed information to express the proposal.
+* To contribute a new feature, fill out the [Feature Request Template] and provide detailed information to express the proposal, including whether you use the Datasync library and whether AI was used to find a bug (select "Not applicable" for feature requests).
 * Once the Feature Request is submitted, it will be open for discussion.
 * If it gets approved by the team, proceed to submit a PR of the proposed Feature.
 * If the PR contains an error-free code and the reviewer signs off, the PR will be merged.
@@ -36,9 +36,16 @@ or adding a new feature.
 
 ## 🚀 Create, Submit or Review Pull Request <a name="pr"></a>
 
-Anyone can create a Pull Request by forking the Datasync Toolkit Repository. Here is how you can [Create a Pull Request from fork][gh-1]. 
-Once you fork theDatasync Toolkit repo, it is essential to create all changes in the feature  branch of your forked repository. If you 
-have the changes in the forked feature branch, you can then create a Pull Request in the main Datasync Toolkit.
+Before opening a Pull Request, find an [existing issue][Issues] or file a new issue ([bug report][submitting an issue] or [feature request][Feature Request Template]) first. Every issue must state whether you use the Datasync library and whether AI was used to find the bug (select "Not applicable" on feature requests).
+
+Anyone can create a Pull Request by forking the Datasync Toolkit Repository. Here is how you can [Create a Pull Request from fork][gh-1].
+Once you fork the Datasync Toolkit repo, it is essential to create all changes in a feature branch of your forked repository. Once your
+changes are ready in the forked feature branch, you can create a Pull Request against the main Datasync Toolkit repository.
+
+When opening a Pull Request, your PR description must include both of the following:
+
+* **Linked issue:** Reference an existing issue using `Refs #<issue>` or `Closes #<issue>`. Pull requests without an associated issue will be rejected.
+* **AI disclosure:** Include an explicit statement saying whether AI was used to generate the pull request. Pull requests without this statement will be rejected, even if no AI was used.
 
 ## 💙 Thank You
 
@@ -46,6 +53,7 @@ have the changes in the forked feature branch, you can then create a Pull Reques
 
 <!-- Links -->
 [Discussions]: https://github.com/CommunityToolkit/Datasync/discussions
+[Issues]: https://github.com/CommunityToolkit/Datasync/issues
 [Stack Overflow]: https://stackoverflow.com/questions/tagged/datasync-toolkit
 [submitting an issue]: https://github.com/CommunityToolkit/Datasync/issues/new?assignees=&labels=Bug%2C+Requires+Triage&projects=&template=bug_report.md&title=
 [Feature Request Template]: https://github.com/CommunityToolkit/Datasync/issues/new?assignees=&labels=Feature+Request%2C+Requires+Triage&projects=&template=feature_request.md&title=

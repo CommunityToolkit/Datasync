@@ -7,6 +7,17 @@ assignees: ''
 
 ---
 
+## Required disclosures
+
+Every issue must answer the following questions:
+
+* **Do you use the Datasync library?**
+  * [ ] Yes
+  * [ ] No
+* **Was AI used to find this bug?**
+  * [ ] Yes
+  * [ ] No
+
 ## Describe the bug
 
 A clear and concise description of what the bug is.
