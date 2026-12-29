@@ -302,7 +302,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
         List<PullRequest> requestsToEnqueue = [];
         foreach (PullRequest request in requests)
         {
-            DateTimeOffset lastSynchronization = await context.DeltaTokenStore.GetDeltaTokenAsync(request.QueryId, cancellationToken).ConfigureAwait(false);
+            DateTimeOffset lastSynchronization = await DeltaTokenStore.GetDeltaTokenAsync(request.QueryId, cancellationToken).ConfigureAwait(false);
             bool hasLocalEntities = lastSynchronization.ToUnixTimeMilliseconds() > 0L || await HasLocalEntitiesAsync(request.EntityType, cancellationToken).ConfigureAwait(false);
             request.QueryDescription = PrepareQueryDescription(request.QueryDescription, lastSynchronization, hasLocalEntities);
             requestsToEnqueue.Add(request);
@@ -343,19 +343,8 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
             return false;
         }
 
-        DatasyncDeltaToken? originalToken = await context.DatasyncDeltaTokens.FindAsync([queryId], cancellationToken).ConfigureAwait(false);
-        if (originalToken is not null)
-        {
-            rollback.Push(CreateRollback(context.Entry(originalToken)));
-        }
-
-        bool isAdded = await DeltaTokenStore.SetDeltaTokenAsync(queryId, checkpoint, cancellationToken).ConfigureAwait(false);
-        if (isAdded)
-        {
-            DatasyncDeltaToken addedToken = context.DatasyncDeltaTokens.Local.Single(t => t.Id == queryId);
-            rollback.Push(() => context.Entry(addedToken).State = EntityState.Detached);
-        }
-
+        Action rollbackToken = await DeltaTokenStore.SetDeltaTokenAsync(queryId, checkpoint, cancellationToken).ConfigureAwait(false);
+        rollback.Push(rollbackToken);
         return true;
     }
 
