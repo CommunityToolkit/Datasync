@@ -61,7 +61,12 @@ internal class SaveBarrier
             GrantWaiters();
         }
 
-        using CancellationTokenRegistration registration = cancellationToken.Register(() =>
+        if (waiter.Task.IsCompleted)
+        {
+            return;
+        }
+
+        using CancellationTokenRegistration registration = RegisterCancellation(cancellationToken, () =>
         {
             lock (this.gate)
             {
@@ -74,6 +79,12 @@ internal class SaveBarrier
         });
         await waiter.Task.ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Registers a cancellation callback on <paramref name="cancellationToken"/>.
+    /// </summary>
+    internal virtual CancellationTokenRegistration RegisterCancellation(CancellationToken cancellationToken, Action callback)
+        => cancellationToken.Register(callback);
 
     /// <summary>
     /// Gives up the barrier, and passes it to the next waiters.
