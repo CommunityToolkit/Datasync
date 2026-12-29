@@ -58,6 +58,10 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
         // missing rows, so the rest of the query is left for the next pull.
         ConcurrentDictionary<string, bool> stoppedQueries = new();
 
+        // Highest UpdatedAt observed per query across successfully processed pages.  Accessed only from
+        // databaseUpdateQueue (maxThreads = 1), so a plain dictionary is safe.
+        Dictionary<string, DateTimeOffset> latestUpdates = [];
+
         QueueHandler<PullResponse> databaseUpdateQueue = new(1, async pullResponse =>
         {
             if (stoppedQueries.ContainsKey(pullResponse.QueryId))
@@ -73,7 +77,9 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                 if (pullResponse.Items.Any())
                 {
                     DateTimeOffset lastSynchronization = await DeltaTokenStore.GetDeltaTokenAsync(pullResponse.QueryId, cancellationToken).ConfigureAwait(false);
-                    DateTimeOffset latestUpdate = lastSynchronization;
+                    DateTimeOffset latestUpdate = latestUpdates.TryGetValue(pullResponse.QueryId, out DateTimeOffset trackedUpdate) && trackedUpdate > lastSynchronization
+                        ? trackedUpdate
+                        : lastSynchronization;
                     foreach (object item in pullResponse.Items)
                     {
                         EntityMetadata metadata = EntityResolver.GetEntityMetadata(item, pullResponse.EntityType);
@@ -128,21 +134,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     // The next pull asks for rows after the delta-token.  Until the last page is stored, there may be more
                     // rows with the same timestamp to come, so stay one millisecond (the token's precision) behind.
                     DateTimeOffset checkpoint = pullResponse.Completed ? latestUpdate : latestUpdate.AddMilliseconds(-1);
-                    if (checkpoint > lastSynchronization)
-                    {
-                        DatasyncDeltaToken? originalToken = await context.DatasyncDeltaTokens.FindAsync([pullResponse.QueryId], cancellationToken).ConfigureAwait(false);
-                        if (originalToken is not null)
-                        {
-                            rollback.Push(CreateRollback(context.Entry(originalToken)));
-                        }
-
-                        bool isAdded = await DeltaTokenStore.SetDeltaTokenAsync(pullResponse.QueryId, checkpoint, cancellationToken).ConfigureAwait(false);
-                        if (isAdded)
-                        {
-                            DatasyncDeltaToken addedToken = context.DatasyncDeltaTokens.Local.Single(t => t.Id == pullResponse.QueryId);
-                            rollback.Push(() => context.Entry(addedToken).State = EntityState.Detached);
-                        }
-                    }
+                    _ = await TryAdvanceDeltaTokenAsync(pullResponse.QueryId, checkpoint, lastSynchronization, rollback, cancellationToken).ConfigureAwait(false);
 
                     if (pullOptions.SaveAfterEveryServiceRequest)
                     {
@@ -151,6 +143,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
                     // The page is stored, or is waiting for the final save.  An exception from an event handler must not undo it.
                     rollback.Clear();
+                    latestUpdates[pullResponse.QueryId] = latestUpdate;
 
                     context.SendSynchronizationEvent(new SynchronizationEventArgs()
                     {
@@ -160,6 +153,20 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                         ItemsTotal = pullResponse.TotalRequestItems,
                         QueryId = pullResponse.QueryId
                     });
+                }
+                else if (pullResponse.Completed && pullResponse.Exception is null && latestUpdates.TryGetValue(pullResponse.QueryId, out DateTimeOffset finalUpdate))
+                {
+                    DateTimeOffset lastSynchronization = await DeltaTokenStore.GetDeltaTokenAsync(pullResponse.QueryId, cancellationToken).ConfigureAwait(false);
+                    if (await TryAdvanceDeltaTokenAsync(pullResponse.QueryId, finalUpdate, lastSynchronization, rollback, cancellationToken).ConfigureAwait(false))
+                    {
+                        if (pullOptions.SaveAfterEveryServiceRequest)
+                        {
+                            _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        // The token update is stored, or is waiting for the final save.  An exception from an event handler must not undo it.
+                        rollback.Clear();
+                    }
                 }
 
                 if (pullResponse.Completed)
@@ -286,6 +293,39 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
         await databaseUpdateQueue.WhenComplete();
         _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
         return result;
+    }
+
+    /// <summary>
+    /// Advances the delta token for <paramref name="queryId"/> to <paramref name="checkpoint"/> if it is newer
+    /// than <paramref name="lastSynchronization"/> (at millisecond precision), recording a rollback action.
+    /// </summary>
+    /// <param name="queryId">The query ID whose delta token should be updated.</param>
+    /// <param name="checkpoint">The candidate delta token timestamp.</param>
+    /// <param name="lastSynchronization">The currently stored delta token timestamp.</param>
+    /// <param name="rollback">The rollback stack to record undo actions on.</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
+    /// <returns><c>true</c> if the delta token was updated; <c>false</c> otherwise.</returns>
+    private async Task<bool> TryAdvanceDeltaTokenAsync(string queryId, DateTimeOffset checkpoint, DateTimeOffset lastSynchronization, Stack<Action> rollback, CancellationToken cancellationToken)
+    {
+        if (checkpoint.ToUnixTimeMilliseconds() <= lastSynchronization.ToUnixTimeMilliseconds())
+        {
+            return false;
+        }
+
+        DatasyncDeltaToken? originalToken = await context.DatasyncDeltaTokens.FindAsync([queryId], cancellationToken).ConfigureAwait(false);
+        if (originalToken is not null)
+        {
+            rollback.Push(CreateRollback(context.Entry(originalToken)));
+        }
+
+        bool isAdded = await DeltaTokenStore.SetDeltaTokenAsync(queryId, checkpoint, cancellationToken).ConfigureAwait(false);
+        if (isAdded)
+        {
+            DatasyncDeltaToken addedToken = context.DatasyncDeltaTokens.Local.Single(t => t.Id == queryId);
+            rollback.Push(() => context.Entry(addedToken).State = EntityState.Detached);
+        }
+
+        return true;
     }
 
     /// <summary>

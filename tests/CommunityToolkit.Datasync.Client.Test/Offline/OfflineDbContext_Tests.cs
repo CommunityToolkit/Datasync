@@ -16,6 +16,7 @@ using CommunityToolkit.Datasync.TestCommon.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Net;
 
@@ -2110,6 +2111,158 @@ public class OfflineDbContext_Tests : BaseTest
         result.FailedRequests.Should().ContainSingle();
         (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first");
         pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds() - 1);
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenMultiPagePullEndsOnEmptyFinalPage_AdvancesDeltaToken(bool savePerPage, bool hasToken)
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        ClientMovie first = CreateMovie("first", time.AddMilliseconds(-5));
+        ClientMovie second = CreateMovie("second", time);
+        await using TestDbContext pullContext = CreateContext();
+        if (hasToken)
+        {
+            pullContext.DatasyncDeltaTokens.Add(new DatasyncDeltaToken() { Id = typeof(ClientMovie).FullName!, Value = time.AddDays(-1).ToUnixTimeMilliseconds() });
+            await pullContext.SaveChangesAsync(true, false, TestContext.Current.CancellationToken);
+        }
+
+        List<string> pullQueries = [];
+        UseRoutes(pullContext, query => query switch
+        {
+            "$skip=1" => CreateResponse([second], "$skip=2"),
+            "$skip=2" => CreateResponse([]),
+            _ => RespondInitial(query)
+        });
+
+        HttpResponseMessage RespondInitial(string query)
+        {
+            pullQueries.Add(query);
+            return pullQueries.Count == 1 ? CreateResponse([first], "$skip=1") : CreateResponse([]);
+        }
+
+        ConcurrentQueue<SynchronizationEventArgs> events = new();
+        pullContext.SynchronizationProgress += (_, args) => events.Enqueue(args);
+
+        PullOptions options = new() { SaveAfterEveryServiceRequest = savePerPage };
+        PullResult firstPull = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        firstPull.IsSuccessful.Should().BeTrue();
+        (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first", "second");
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds());
+        events.Count(e => e.EventType == SynchronizationEventType.ItemsCommitted).Should().Be(2);
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded && e.Exception == null);
+
+        PullResult secondPull = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        secondPull.IsSuccessful.Should().BeTrue();
+        pullQueries.Should().HaveCount(2);
+        pullQueries[1].Should().Contain("updatedAt gt cast(2024-08-23T20:22:54.291Z,Edm.DateTimeOffset)");
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds());
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenExistingTokenIsOneMillisecondBehindAndEndsOnEmptyFinalPage_AdvancesDeltaToken(bool savePerPage)
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext();
+        pullContext.DatasyncDeltaTokens.Add(new DatasyncDeltaToken() { Id = typeof(ClientMovie).FullName!, Value = time.ToUnixTimeMilliseconds() - 1 });
+        await pullContext.SaveChangesAsync(true, false, TestContext.Current.CancellationToken);
+
+        UseRoutes(pullContext, query => query == "$skip=1"
+            ? CreateResponse([])
+            : CreateResponse([CreateMovie("first", time)], "$skip=1"));
+        PullOptions options = new() { SaveAfterEveryServiceRequest = savePerPage };
+
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeTrue();
+        (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first");
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenSavingTokenOnEmptyFinalPageFails_RollsBackAndRecovers()
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext();
+        UseRoutes(pullContext, query => query == "$skip=1"
+            ? CreateResponse([])
+            : CreateResponse([CreateMovie("first", time)], "$skip=1"));
+
+        bool failed = false;
+        pullContext.SavingChanges += (_, _) =>
+        {
+            if (!failed && pullContext.ChangeTracker.Entries<DatasyncDeltaToken>().Any(e => e.State == EntityState.Modified && e.Entity.Value == time.ToUnixTimeMilliseconds()))
+            {
+                failed = true;
+                throw new InvalidOperationException("Simulated failure");
+            }
+        };
+
+        PullOptions options = new() { SaveAfterEveryServiceRequest = true };
+        PullResult firstPull = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        failed.Should().BeTrue();
+        firstPull.IsSuccessful.Should().BeFalse();
+        firstPull.LocalExceptions.Should().ContainSingle().Which.Value.Should().BeOfType<InvalidOperationException>();
+        (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first");
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds() - 1);
+
+        PullResult secondPull = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        secondPull.IsSuccessful.Should().BeTrue();
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds());
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenPageFailsLocallyBeforeEmptyFinalPage_KeepsTokenBeforeFailedPage(bool savePerPage)
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext(o => o.AddInterceptors(new FailOnceInterceptor("bad")));
+        UseRoutes(pullContext, query => query switch
+        {
+            "$skip=1" => CreateResponse([CreateMovie("bad", time)], "$skip=2"),
+            "$skip=2" => CreateResponse([]),
+            _ => CreateResponse([CreateMovie("first", time)], "$skip=1")
+        });
+        PullOptions options = new() { SaveAfterEveryServiceRequest = savePerPage };
+
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Should().ContainKey("bad");
+        (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first");
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds() - 1);
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenQueriesHaveDifferentOutcomesOnFinalPage_TracksLatestUpdatePerQuery(bool savePerPage)
+    {
+        DateTimeOffset earlier = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        DateTimeOffset later = earlier.AddSeconds(10);
+        await using TestDbContext pullContext = CreateContext();
+        UseRoutes(pullContext, query => query switch
+        {
+            "$skip=1&q=empty" => CreateResponse([]),
+            "$skip=1&q=error" => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+            _ when query.Contains("'empty'") => CreateResponse([CreateMovie("empty-item", earlier)], "$skip=1&q=empty"),
+            _ => CreateResponse([CreateMovie("error-item", later)], "$skip=1&q=error")
+        });
+
+        PullResult result = await pullContext.PullAsync(cfg =>
+        {
+            cfg.SaveAfterEveryServiceRequest(savePerPage);
+            cfg.AddPullRequest<ClientMovie>(o => { o.QueryId = "empty"; o.Query.Where(x => x.Title == "empty"); });
+            cfg.AddPullRequest<ClientMovie>(o => { o.QueryId = "error"; o.Query.Where(x => x.Title == "error"); });
+        }, TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeFalse();
+        result.FailedRequests.Should().ContainSingle();
+        Dictionary<string, long> tokens = await pullContext.DatasyncDeltaTokens.AsNoTracking()
+            .ToDictionaryAsync(t => t.Id, t => t.Value, TestContext.Current.CancellationToken);
+        tokens.Should().HaveCount(2);
+        tokens.Single(kv => kv.Key.EndsWith("-empty")).Value.Should().Be(earlier.ToUnixTimeMilliseconds());
+        tokens.Single(kv => kv.Key.EndsWith("-error")).Value.Should().Be(later.ToUnixTimeMilliseconds() - 1);
     }
 
     private static ClientMovie CreateMovie(string id, DateTimeOffset updatedAt, string title = "title")
