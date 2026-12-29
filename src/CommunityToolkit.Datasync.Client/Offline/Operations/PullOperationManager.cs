@@ -245,6 +245,10 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                 }
                 else if (finalizeDeltaToken)
                 {
+                    // Intentionally skip ThrowIfOperationsInQueueAsync here: an empty final page has no
+                    // items to overwrite or skip, and all items through finalUpdate were already committed
+                    // before any concurrent save.  Advancing the delta-token from (finalUpdate - 1ms) to
+                    // finalUpdate is data-safe and preserves any queued local changes.
                     DateTimeOffset lastSynchronization = await DeltaTokenStore.GetDeltaTokenAsync(pullResponse.QueryId, cancellationToken).ConfigureAwait(false);
                     if (await TryAdvanceDeltaTokenAsync(pullResponse.QueryId, finalUpdate, lastSynchronization, rollback, cancellationToken).ConfigureAwait(false))
                     {

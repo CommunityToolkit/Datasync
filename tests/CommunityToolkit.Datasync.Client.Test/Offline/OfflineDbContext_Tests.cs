@@ -2831,6 +2831,43 @@ public class OfflineDbContext_Tests : BaseTest
         (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo(new[] { "page1", "page2", id }.Distinct());
     }
 
+    [Theory, CombinatorialData]
+    public async Task SaveChanges_OfSameType_DuringPull_BeforeEmptyFinalPage_AdvancesDeltaTokenAndPreservesEdit(bool sync, bool editPulledRow)
+    {
+        using StalledPull stalled = new(emptySecondPage: true);
+        Task<PullResult> pull = await stalled.StartAsync(AllowSaves);
+
+        await using TestDbContext saveContext = stalled.CreateSaveContext();
+        saveContext.DatasyncDeltaTokens.AsNoTracking()
+            .Single(t => t.Id == typeof(ClientMovie).FullName)
+            .Value.Should().Be(StalledPull.Time.ToUnixTimeMilliseconds() - 1);
+
+        string id = editPulledRow ? "page1" : "local";
+        if (editPulledRow)
+        {
+            saveContext.Movies.Single(m => m.Id == id).Title = "edited";
+        }
+        else
+        {
+            saveContext.Movies.Add(CreateMovie(id, StalledPull.Time, "edited"));
+        }
+
+        await SaveAsync(saveContext, sync).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+        stalled.Release();
+        PullResult result = await pull.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeTrue();
+        result.LocalExceptions.Should().BeEmpty();
+        Dictionary<string, string> expectedTitles = editPulledRow
+            ? new Dictionary<string, string> { ["page1"] = "edited" }
+            : new Dictionary<string, string> { ["page1"] = "title", ["local"] = "edited" };
+        (await GetTitles(saveContext)).Should().BeEquivalentTo(expectedTitles);
+        saveContext.DatasyncDeltaTokens.AsNoTracking()
+            .Single(t => t.Id == typeof(ClientMovie).FullName)
+            .Value.Should().Be(StalledPull.Time.ToUnixTimeMilliseconds());
+        saveContext.DatasyncOperationsQueue.AsNoTracking().Should().ContainSingle(o => o.ItemId == id);
+    }
+
     [Fact]
     public async Task PullAsync_WhenQueuedChangeIsNotCommittedYet_WaitsAndDoesNotOverwriteIt()
     {
@@ -3139,7 +3176,7 @@ public class OfflineDbContext_Tests : BaseTest
     /// A pull of two pages of movies that share a timestamp, where the service holds back the second page.  All the
     /// contexts use the same database and service.  Each has its own connection, since a connection isn't thread-safe.
     /// </summary>
-    private sealed class StalledPull : IDisposable
+    private sealed class StalledPull(bool emptySecondPage = false) : IDisposable
     {
         public static readonly DateTimeOffset Time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
 
@@ -3232,7 +3269,7 @@ public class OfflineDbContext_Tests : BaseTest
             }
 
             await StallAsync(cancellationToken);
-            return CreateResponse([CreateMovie("page2", Time)]);
+            return CreateResponse(emptySecondPage ? [] : [CreateMovie("page2", Time)]);
         }
 
         private async Task StallAsync(CancellationToken cancellationToken)
