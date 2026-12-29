@@ -32,6 +32,7 @@ A datasync server based on the Datasync Community Toolkit supports:
 
 * The Datasync Community Toolkit client libraries v8.0.0 and above.
 * Azure Mobile Apps client libraries v6.0.0 and above.
+* Third-party clients implementing the [Client-server wire protocol](../protocol/index.md).
 
 ## Create a new datasync service
 
