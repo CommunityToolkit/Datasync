@@ -2391,11 +2391,282 @@ public class OfflineDbContext_Tests : BaseTest
         (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first", "second");
     }
 
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenSinglePageDatabaseFailureOccurs_EmitsLocalExceptionThenPullEndedOnce(bool savePerPage)
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext(o => o.AddInterceptors(new FailOnceInterceptor("bad")));
+        UseRoutes(pullContext, _ => CreateResponse([CreateMovie("first", time), CreateMovie("bad", time)], totalCount: 2));
+
+        ConcurrentQueue<SynchronizationEventArgs> recordedEvents = new();
+        pullContext.SynchronizationProgress += (_, args) => recordedEvents.Enqueue(args);
+
+        PullOptions options = new() { SaveAfterEveryServiceRequest = savePerPage };
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        List<SynchronizationEventArgs> events = [.. recordedEvents];
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Should().ContainKey("bad");
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullStarted);
+        SynchronizationEventArgs localExEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.LocalException).Subject;
+        SynchronizationEventArgs pullEndedEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded).Subject;
+        events.IndexOf(localExEvent).Should().BeLessThan(events.IndexOf(pullEndedEvent));
+
+        localExEvent.EntityType.Should().Be<ClientMovie>();
+        localExEvent.QueryId.Should().Be(typeof(ClientMovie).FullName);
+        localExEvent.EntityMetadata?.Id.Should().Be("bad");
+        localExEvent.Exception.Should().BeOfType<InvalidOperationException>();
+
+        pullEndedEvent.EntityType.Should().Be<ClientMovie>();
+        pullEndedEvent.QueryId.Should().Be(typeof(ClientMovie).FullName);
+        pullEndedEvent.Exception.Should().BeSameAs(localExEvent.Exception);
+        pullEndedEvent.ServiceResponse.Should().BeNull();
+        pullEndedEvent.ItemsProcessed.Should().Be(0);
+        pullEndedEvent.ItemsTotal.Should().Be(2);
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenMultiPageDatabaseFailureOccurs_EmitsLocalExceptionThenPullEndedOnce(bool savePerPage)
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext(o => o.AddInterceptors(new FailOnceInterceptor("bad")));
+        UseRoutes(pullContext, query => query switch
+        {
+            "$skip=1" => CreateResponse([CreateMovie("bad", time)], "$skip=2", totalCount: 3),
+            "$skip=2" => CreateResponse([CreateMovie("third", time)], totalCount: 3),
+            _ => CreateResponse([CreateMovie("first", time)], "$skip=1", totalCount: 3)
+        });
+
+        ConcurrentQueue<SynchronizationEventArgs> recordedEvents = new();
+        pullContext.SynchronizationProgress += (_, args) => recordedEvents.Enqueue(args);
+
+        PullOptions options = new() { SaveAfterEveryServiceRequest = savePerPage };
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        List<SynchronizationEventArgs> events = [.. recordedEvents];
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Should().ContainKey("bad");
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullStarted);
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.ItemsCommitted);
+        SynchronizationEventArgs localExEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.LocalException).Subject;
+        SynchronizationEventArgs pullEndedEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded).Subject;
+        events.IndexOf(localExEvent).Should().BeLessThan(events.IndexOf(pullEndedEvent));
+
+        pullEndedEvent.EntityType.Should().Be<ClientMovie>();
+        pullEndedEvent.QueryId.Should().Be(typeof(ClientMovie).FullName);
+        pullEndedEvent.Exception.Should().BeSameAs(localExEvent.Exception);
+        pullEndedEvent.ServiceResponse.Should().BeNull();
+        pullEndedEvent.ItemsProcessed.Should().Be(1);
+        pullEndedEvent.ItemsTotal.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenMultiPageDatabaseFailureFollowedByHttpError_EmitsPullEndedOnce()
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        TaskCompletionSource page2Returned = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using TestDbContext pullContext = CreateContext(o => o.AddInterceptors(new FailAfterGateInterceptor("bad", page2Returned.Task)));
+        UseRoutes(pullContext, query =>
+        {
+            if (query == "$skip=1")
+            {
+                page2Returned.TrySetResult();
+                return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+            }
+
+            return CreateResponse([CreateMovie("bad", time)], "$skip=1", totalCount: 2);
+        });
+
+        ConcurrentQueue<SynchronizationEventArgs> recordedEvents = new();
+        pullContext.SynchronizationProgress += (_, args) => recordedEvents.Enqueue(args);
+
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], new PullOptions(), TestContext.Current.CancellationToken);
+
+        List<SynchronizationEventArgs> events = [.. recordedEvents];
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Should().ContainKey("bad");
+        result.FailedRequests.Should().ContainSingle();
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullStarted);
+        SynchronizationEventArgs localExEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.LocalException).Subject;
+        SynchronizationEventArgs pullEndedEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded).Subject;
+        events.IndexOf(localExEvent).Should().BeLessThan(events.IndexOf(pullEndedEvent));
+        pullEndedEvent.Exception.Should().BeSameAs(localExEvent.Exception);
+        pullEndedEvent.ServiceResponse.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenSinglePageServiceRequestLocalExceptionOccurs_EmitsLocalExceptionThenPullEndedOnce()
+    {
+        await using TestDbContext pullContext = CreateContext();
+        HttpRequestException simulatedError = new("Simulated network error");
+        UseRoutes(pullContext, _ => throw simulatedError);
+
+        ConcurrentQueue<SynchronizationEventArgs> recordedEvents = new();
+        pullContext.SynchronizationProgress += (_, args) => recordedEvents.Enqueue(args);
+
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], new PullOptions(), TestContext.Current.CancellationToken);
+
+        List<SynchronizationEventArgs> events = [.. recordedEvents];
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Values.Should().ContainSingle().Which.Should().BeSameAs(simulatedError);
+        events.Select(e => e.EventType).Should().Equal(
+            SynchronizationEventType.PullStarted,
+            SynchronizationEventType.LocalException,
+            SynchronizationEventType.PullEnded);
+
+        SynchronizationEventArgs localExEvent = events[1];
+        localExEvent.EntityType.Should().Be<ClientMovie>();
+        localExEvent.QueryId.Should().Be(typeof(ClientMovie).FullName);
+        localExEvent.Exception.Should().BeSameAs(simulatedError);
+
+        SynchronizationEventArgs pullEndedEvent = events[2];
+        pullEndedEvent.EntityType.Should().Be<ClientMovie>();
+        pullEndedEvent.QueryId.Should().Be(typeof(ClientMovie).FullName);
+        pullEndedEvent.Exception.Should().BeSameAs(simulatedError);
+        pullEndedEvent.ServiceResponse.Should().BeNull();
+        pullEndedEvent.ItemsProcessed.Should().Be(0);
+        pullEndedEvent.ItemsTotal.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenMultiPageServiceRequestLocalExceptionOccurs_CommitsFirstPageThenEmitsLocalExceptionAndPullEndedOnce()
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext();
+        HttpRequestException simulatedError = new("Simulated page 2 network error");
+        UseRoutes(pullContext, query => query == "$skip=2"
+            ? throw simulatedError
+            : CreateResponse([CreateMovie("first", time), CreateMovie("second", time)], "$skip=2", totalCount: 4));
+
+        ConcurrentQueue<SynchronizationEventArgs> recordedEvents = new();
+        pullContext.SynchronizationProgress += (_, args) => recordedEvents.Enqueue(args);
+
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], new PullOptions(), TestContext.Current.CancellationToken);
+
+        List<SynchronizationEventArgs> events = [.. recordedEvents];
+        result.IsSuccessful.Should().BeFalse();
+        result.Additions.Should().Be(2);
+        result.LocalExceptions.Values.Should().ContainSingle().Which.Should().BeSameAs(simulatedError);
+
+        SynchronizationEventArgs committedEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.ItemsCommitted).Subject;
+        SynchronizationEventArgs localExEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.LocalException).Subject;
+        SynchronizationEventArgs pullEndedEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded).Subject;
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullStarted);
+
+        events.IndexOf(committedEvent).Should().BeLessThan(events.IndexOf(localExEvent));
+        events.IndexOf(localExEvent).Should().BeLessThan(events.IndexOf(pullEndedEvent));
+
+        pullEndedEvent.EntityType.Should().Be<ClientMovie>();
+        pullEndedEvent.QueryId.Should().Be(typeof(ClientMovie).FullName);
+        pullEndedEvent.Exception.Should().BeSameAs(simulatedError);
+        pullEndedEvent.ServiceResponse.Should().BeNull();
+        pullEndedEvent.ItemsProcessed.Should().Be(2);
+        pullEndedEvent.ItemsTotal.Should().Be(4);
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenItemsCommittedHandlerThrows_EmitsLocalExceptionThenPullEndedOnce(bool savePerPage)
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext();
+        UseRoutes(pullContext, query => query == "$skip=2"
+            ? CreateResponse([CreateMovie("third", time), CreateMovie("fourth", time)], totalCount: 4)
+            : CreateResponse([CreateMovie("first", time), CreateMovie("second", time)], "$skip=2", totalCount: 4));
+
+        InvalidOperationException handlerError = new("Simulated ItemsCommitted failure");
+        ConcurrentQueue<SynchronizationEventArgs> recordedEvents = new();
+        pullContext.SynchronizationProgress += (_, args) =>
+        {
+            recordedEvents.Enqueue(args);
+            if (args.EventType == SynchronizationEventType.ItemsCommitted)
+            {
+                throw handlerError;
+            }
+        };
+
+        PullOptions options = new() { SaveAfterEveryServiceRequest = savePerPage };
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        List<SynchronizationEventArgs> events = [.. recordedEvents];
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Values.Should().ContainSingle().Which.Should().BeSameAs(handlerError);
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullStarted);
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.ItemsCommitted);
+        SynchronizationEventArgs localExEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.LocalException).Subject;
+        SynchronizationEventArgs pullEndedEvent = events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded).Subject;
+        events.IndexOf(localExEvent).Should().BeLessThan(events.IndexOf(pullEndedEvent));
+
+        pullEndedEvent.Exception.Should().BeSameAs(handlerError);
+        pullEndedEvent.ServiceResponse.Should().BeNull();
+        pullEndedEvent.ItemsProcessed.Should().Be(2);
+        pullEndedEvent.ItemsTotal.Should().Be(4);
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenPullEndedHandlerThrows_DoesNotEmitSecondPullEnded(bool localFailure)
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = localFailure
+            ? CreateContext(o => o.AddInterceptors(new FailOnceInterceptor("bad")))
+            : CreateContext();
+        UseRoutes(pullContext, _ => CreateResponse([CreateMovie(localFailure ? "bad" : "first", time)], totalCount: 1));
+
+        InvalidOperationException handlerError = new("Simulated PullEnded failure");
+        ConcurrentQueue<SynchronizationEventArgs> recordedEvents = new();
+        pullContext.SynchronizationProgress += (_, args) =>
+        {
+            recordedEvents.Enqueue(args);
+            if (args.EventType == SynchronizationEventType.PullEnded)
+            {
+                throw handlerError;
+            }
+        };
+
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], new PullOptions(), TestContext.Current.CancellationToken);
+
+        List<SynchronizationEventArgs> events = [.. recordedEvents];
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Values.Should().Contain(handlerError);
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullStarted);
+        events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded);
+        events.Should().Contain(e => e.EventType == SynchronizationEventType.LocalException && ReferenceEquals(e.Exception, handlerError));
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenPullStartedHandlerThrows_EmitsLocalExceptionThenPullEndedOnce()
+    {
+        await using TestDbContext pullContext = CreateContext();
+        UseRoutes(pullContext, _ => CreateResponse([]));
+
+        InvalidOperationException handlerError = new("Simulated PullStarted failure");
+        ConcurrentQueue<SynchronizationEventArgs> recordedEvents = new();
+        pullContext.SynchronizationProgress += (_, args) =>
+        {
+            recordedEvents.Enqueue(args);
+            if (args.EventType == SynchronizationEventType.PullStarted)
+            {
+                throw handlerError;
+            }
+        };
+
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], new PullOptions(), TestContext.Current.CancellationToken);
+
+        List<SynchronizationEventArgs> events = [.. recordedEvents];
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Values.Should().ContainSingle().Which.Should().BeSameAs(handlerError);
+        events.Select(e => e.EventType).Should().Equal(
+            SynchronizationEventType.PullStarted,
+            SynchronizationEventType.LocalException,
+            SynchronizationEventType.PullEnded);
+        events[2].Exception.Should().BeSameAs(handlerError);
+        events[2].ServiceResponse.Should().BeNull();
+    }
+
     private static ClientMovie CreateMovie(string id, DateTimeOffset updatedAt, string title = "title")
         => new(TestData.Movies.BlackPanther) { Id = id, Title = title, UpdatedAt = updatedAt, Version = Guid.NewGuid().ToString("N") };
 
-    private static HttpResponseMessage CreateResponse(ClientMovie[] items, string nextLink = null)
-        => GetResponse(DatasyncSerializer.Serialize(new Page<ClientMovie>() { Items = items, Count = items.Length, NextLink = nextLink }), HttpStatusCode.OK);
+    private static HttpResponseMessage CreateResponse(ClientMovie[] items, string nextLink = null, long? totalCount = null)
+        => GetResponse(DatasyncSerializer.Serialize(new Page<ClientMovie>() { Items = items, Count = totalCount ?? items.Length, NextLink = nextLink }), HttpStatusCode.OK);
 
     private static Task<Dictionary<string, string>> GetTitles(TestDbContext context)
         => context.Movies.AsNoTracking().ToDictionaryAsync(m => m.Id, m => m.Title, TestContext.Current.CancellationToken);
@@ -2428,6 +2699,26 @@ public class OfflineDbContext_Tests : BaseTest
             }
 
             return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Waits for <paramref name="gate"/> before failing the first database read that looks for the given entity ID.
+    /// </summary>
+    private sealed class FailAfterGateInterceptor(string id, Task gate) : DbCommandInterceptor
+    {
+        private bool failed;
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (!this.failed && command.CommandText.StartsWith("SELECT") && command.Parameters.Cast<DbParameter>().Any(p => id.Equals(p.Value)))
+            {
+                this.failed = true;
+                await gate.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+                throw new InvalidOperationException("Simulated failure");
+            }
+
+            return await base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
     }
     #endregion

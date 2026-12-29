@@ -63,10 +63,73 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
         // databaseUpdateQueue (maxThreads = 1), so a plain dictionary is safe.
         Dictionary<string, DateTimeOffset> latestUpdates = [];
 
+        // Committed item counts and queries that have already emitted PullEnded.  Accessed only from
+        // databaseUpdateQueue (maxThreads = 1), so plain collections are safe.
+        Dictionary<string, long> committedItems = [];
+        HashSet<string> endedQueries = [];
+
+        void SendPullEndedOnce(PullResponse pullResponse, long itemsProcessed, Exception? exception)
+        {
+            if (endedQueries.Add(pullResponse.QueryId))
+            {
+                context.SendSynchronizationEvent(new SynchronizationEventArgs()
+                {
+                    EventType = SynchronizationEventType.PullEnded,
+                    EntityType = pullResponse.EntityType,
+                    ItemsProcessed = itemsProcessed,
+                    ItemsTotal = pullResponse.TotalRequestItems,
+                    QueryId = pullResponse.QueryId,
+                    Exception = exception,
+                    ServiceResponse = exception is DatasyncPullException ex ? ex.ServiceResponse : null
+                });
+            }
+        }
+
+        void HandleLocalException(PullResponse pullResponse, EntityMetadata? entityMetadata, Exception exception)
+        {
+            result.AddLocalException(entityMetadata, exception);
+            try
+            {
+                context.SendSynchronizationEvent(new SynchronizationEventArgs()
+                {
+                    EventType = SynchronizationEventType.LocalException,
+                    EntityType = pullResponse.EntityType,
+                    QueryId = pullResponse.QueryId,
+                    Exception = exception,
+                    EntityMetadata = entityMetadata
+                });
+            }
+            finally
+            {
+                try
+                {
+                    SendPullEndedOnce(pullResponse, committedItems.GetValueOrDefault(pullResponse.QueryId), exception);
+                }
+                catch (Exception handlerEx)
+                {
+                    result.AddLocalException(null, handlerEx);
+                    context.SendSynchronizationEvent(new SynchronizationEventArgs()
+                    {
+                        EventType = SynchronizationEventType.LocalException,
+                        EntityType = pullResponse.EntityType,
+                        QueryId = pullResponse.QueryId,
+                        Exception = handlerEx
+                    });
+                }
+            }
+        }
+
         QueueHandler<PullResponse> databaseUpdateQueue = new(1, async pullResponse =>
         {
             if (stoppedQueries.ContainsKey(pullResponse.QueryId))
             {
+                return;
+            }
+
+            if (pullResponse.IsLocalException)
+            {
+                _ = stoppedQueries.TryAdd(pullResponse.QueryId, true);
+                HandleLocalException(pullResponse, null, pullResponse.Exception!);
                 return;
             }
 
@@ -158,6 +221,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     // The page is stored, or is waiting for the final save.  An exception from an event handler must not undo it.
                     rollback.Clear();
                     latestUpdates[pullResponse.QueryId] = latestUpdate;
+                    committedItems[pullResponse.QueryId] = pullResponse.TotalItemsProcessed;
                     result.AddOperations(pageAdditions, pageDeletions, pageReplacements);
                     pageAdditions = pageDeletions = pageReplacements = 0;
 
@@ -190,16 +254,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                 saveBarrier?.Dispose();
                 if (pullResponse.Completed)
                 {
-                    context.SendSynchronizationEvent(new SynchronizationEventArgs()
-                    {
-                        EventType = SynchronizationEventType.PullEnded,
-                        EntityType = pullResponse.EntityType,
-                        ItemsProcessed = pullResponse.TotalItemsProcessed,
-                        ItemsTotal = pullResponse.TotalRequestItems,
-                        QueryId = pullResponse.QueryId,
-                        Exception = pullResponse.Exception,
-                        ServiceResponse = pullResponse.Exception is DatasyncPullException ex ? ex.ServiceResponse : null
-                    });
+                    SendPullEndedOnce(pullResponse, pullResponse.TotalItemsProcessed, pullResponse.Exception);
                 }
             }
             catch (Exception ex)
@@ -215,15 +270,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
                 saveBarrier?.Dispose();
                 result.AddRolledBackOperations(pageAdditions + pageDeletions + pageReplacements);
-                result.AddLocalException(currentMetadata, ex);
-                context.SendSynchronizationEvent(new SynchronizationEventArgs()
-                {
-                    EventType = SynchronizationEventType.LocalException,
-                    EntityType = pullResponse.EntityType,
-                    QueryId = pullResponse.QueryId,
-                    Exception = ex,
-                    EntityMetadata = currentMetadata
-                });
+                HandleLocalException(pullResponse, currentMetadata, ex);
             }
             finally
             {
@@ -285,16 +332,9 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
             catch (Exception localex)
             {
                 // An exception is thrown that is locally generated.  We can't handle it properly, so we
-                // add it to the result and send a synchronization event to allow the developer to capture
-                // the exception.
-                result.AddLocalException(null, localex);
-                context.SendSynchronizationEvent(new SynchronizationEventArgs()
-                {
-                    EventType = SynchronizationEventType.LocalException,
-                    EntityType = pullRequest.EntityType,
-                    QueryId = pullRequest.QueryId,
-                    Exception = localex
-                });
+                // enqueue a terminal response so databaseUpdateQueue processes any previously fetched pages
+                // in order before recording the exception and emitting LocalException and PullEnded.
+                databaseUpdateQueue.Enqueue(new PullResponse(pullRequest.EntityType, pullRequest.QueryId, [], totalCount, itemsProcessed, true, localex, IsLocalException: true));
             }
         });
 
@@ -482,6 +522,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
     /// <param name="TotalItemsProcessed">The total number of items processed, <paramref name="Items"/> included.</param>
     /// <param name="Completed">If <c>true</c>, indicates that the pull request is completed.</param>
     /// <param name="Exception">Indicates an exception occured during fetching of data</param>
+    /// <param name="IsLocalException">If <c>true</c>, indicates a locally generated exception from the service request queue.</param>
     [ExcludeFromCodeCoverage]
-    internal record PullResponse(Type EntityType, string QueryId, IEnumerable<object> Items, long TotalRequestItems, long TotalItemsProcessed, bool Completed, Exception? Exception = null);
+    internal record PullResponse(Type EntityType, string QueryId, IEnumerable<object> Items, long TotalRequestItems, long TotalItemsProcessed, bool Completed, Exception? Exception = null, bool IsLocalException = false);
 }
