@@ -4,12 +4,16 @@
 
 using CommunityToolkit.Datasync.Client.Exceptions;
 using CommunityToolkit.Datasync.Client.Offline;
+using CommunityToolkit.Datasync.Client.Offline.Models;
 using CommunityToolkit.Datasync.Client.Offline.Operations;
 using CommunityToolkit.Datasync.Client.Query.Linq;
 using CommunityToolkit.Datasync.Client.Query.OData;
 using CommunityToolkit.Datasync.Client.Test.Offline.Helpers;
 using CommunityToolkit.Datasync.TestCommon.Databases;
 using CommunityToolkit.Datasync.TestCommon.Mocks;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using System.Data.Common;
 using System.Net;
 
 using TestData = CommunityToolkit.Datasync.TestCommon.TestData;
@@ -298,6 +302,282 @@ public class PullOperationManager_Tests : BaseTest
 
         bool actual = await operationManager.HasLocalEntitiesAsync(typeof(ClientMovie), TestContext.Current.CancellationToken);
         actual.Should().BeTrue();
+    }
+    #endregion
+
+    #region ExecuteAsync
+    [Fact]
+    public async Task ExecuteAsync_WithCustomDeltaTokenStore_CommitsWithoutTouchingDatasyncDeltaTokens()
+    {
+        DeltaTokenCommandCountingInterceptor interceptor = new();
+        await using TestDbContext pullContext = CreateContext(o => o.AddInterceptors(interceptor));
+        interceptor.Reset();
+        InMemoryDeltaTokenStore customStore = new();
+        pullContext.DeltaTokenStore = customStore;
+
+        DateTimeOffset firstTimestamp = DateTimeOffset.FromUnixTimeMilliseconds(1724444574000L);
+        DateTimeOffset secondTimestamp = DateTimeOffset.FromUnixTimeMilliseconds(1724444574500L);
+        Page<ClientMovie> page = new()
+        {
+            Items =
+            [
+                new ClientMovie(TestData.Movies.BlackPanther) { Id = "movie-1", UpdatedAt = firstTimestamp, Version = "v1" },
+                new ClientMovie(TestData.Movies.BlackPanther) { Id = "movie-2", UpdatedAt = secondTimestamp, Version = "v2" }
+            ],
+            Count = 2
+        };
+
+        MockDelegatingHandler handler = new();
+        handler.AddResponse(HttpStatusCode.OK, page);
+        using HttpClient client = new(handler) { BaseAddress = new Uri("https://test.zumo.net") };
+
+        string queryId = typeof(ClientMovie).FullName!;
+        PullRequest request = new()
+        {
+            EntityType = typeof(ClientMovie),
+            QueryId = queryId,
+            HttpClient = client,
+            Endpoint = new Uri("/tables/movies", UriKind.Relative)
+        };
+
+        PullResult result = await pullContext.PullOperationManager.ExecuteAsync([request], new PullOptions(), TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeTrue();
+        result.Additions.Should().Be(2);
+        (await pullContext.Movies.AsNoTracking().Select(m => m.Id).ToListAsync(TestContext.Current.CancellationToken))
+            .Should().BeEquivalentTo(["movie-1", "movie-2"]);
+        (await customStore.GetDeltaTokenAsync(queryId, TestContext.Current.CancellationToken)).Should().Be(secondTimestamp);
+        customStore.RollbackCount.Should().Be(0);
+        interceptor.DeltaTokenCommandCount.Should().Be(0);
+        (await pullContext.DatasyncDeltaTokens.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_WithCustomDeltaTokenStore_RollsBackOnLocalFailure(bool hasExistingToken)
+    {
+        DeltaTokenCommandCountingInterceptor interceptor = new();
+        await using TestDbContext pullContext = CreateContext(o => o.AddInterceptors(interceptor));
+        interceptor.Reset();
+        InMemoryDeltaTokenStore customStore = new();
+        pullContext.DeltaTokenStore = customStore;
+
+        string queryId = typeof(ClientMovie).FullName!;
+        DateTimeOffset existingTimestamp = DateTimeOffset.FromUnixTimeMilliseconds(1724444574000L);
+        DateTimeOffset newTimestamp = DateTimeOffset.FromUnixTimeMilliseconds(1724444574500L);
+        if (hasExistingToken)
+        {
+            _ = await customStore.SetDeltaTokenAsync(queryId, existingTimestamp, TestContext.Current.CancellationToken);
+        }
+
+        Page<ClientMovie> page = new()
+        {
+            Items =
+            [
+                new ClientMovie(TestData.Movies.BlackPanther) { Id = "movie-1", UpdatedAt = newTimestamp, Version = "v1" }
+            ],
+            Count = 1
+        };
+
+        MockDelegatingHandler handler = new();
+        handler.AddResponse(HttpStatusCode.OK, page);
+        using HttpClient client = new(handler) { BaseAddress = new Uri("https://test.zumo.net") };
+
+        bool failed = false;
+        pullContext.SavingChanges += (_, _) =>
+        {
+            if (!failed && pullContext.ChangeTracker.Entries<ClientMovie>().Any(e => e.State == EntityState.Added))
+            {
+                failed = true;
+                throw new InvalidOperationException("Simulated save failure");
+            }
+        };
+
+        PullRequest request = new()
+        {
+            EntityType = typeof(ClientMovie),
+            QueryId = queryId,
+            HttpClient = client,
+            Endpoint = new Uri("/tables/movies", UriKind.Relative)
+        };
+
+        PullResult result = await pullContext.PullOperationManager.ExecuteAsync(
+            [request],
+            new PullOptions() { SaveAfterEveryServiceRequest = true },
+            TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeFalse();
+        result.Additions.Should().Be(0);
+        result.RolledBackOperations.Should().Be(1);
+        customStore.RollbackCount.Should().Be(1);
+        DateTimeOffset expectedToken = hasExistingToken ? existingTimestamp : DateTimeOffset.FromUnixTimeMilliseconds(0L);
+        (await customStore.GetDeltaTokenAsync(queryId, TestContext.Current.CancellationToken)).Should().Be(expectedToken);
+        (await pullContext.Movies.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken)).Should().BeEmpty();
+        interceptor.DeltaTokenCommandCount.Should().Be(0);
+        (await pullContext.DatasyncDeltaTokens.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DefaultDeltaTokenStore_DoesNotIssueRedundantFindQueries()
+    {
+        DeltaTokenCommandCountingInterceptor interceptor = new();
+        await using TestDbContext pullContext = CreateContext(o => o.AddInterceptors(interceptor));
+        interceptor.Reset();
+        ObservingDeltaTokenStore observer = new(pullContext.DeltaTokenStore, interceptor);
+        pullContext.DeltaTokenStore = observer;
+
+        DateTimeOffset timestamp = DateTimeOffset.FromUnixTimeMilliseconds(1724444574500L);
+        Page<ClientMovie> page = new()
+        {
+            Items =
+            [
+                new ClientMovie(TestData.Movies.BlackPanther) { Id = "movie-1", UpdatedAt = timestamp, Version = "v1" }
+            ],
+            Count = 1
+        };
+
+        MockDelegatingHandler handler = new();
+        handler.AddResponse(HttpStatusCode.OK, page);
+        using HttpClient client = new(handler) { BaseAddress = new Uri("https://test.zumo.net") };
+
+        string queryId = typeof(ClientMovie).FullName!;
+        PullRequest request = new()
+        {
+            EntityType = typeof(ClientMovie),
+            QueryId = queryId,
+            HttpClient = client,
+            Endpoint = new Uri("/tables/movies", UriKind.Relative)
+        };
+
+        PullResult result = await pullContext.PullOperationManager.ExecuteAsync([request], new PullOptions(), TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeTrue();
+        observer.SetCalls.Should().Be(1);
+        observer.SelectsBetweenLastGetAndSet.Should().Be(0);
+        observer.SelectsDuringSet.Should().Be(1);
+        interceptor.DeltaTokenSelectCount.Should().Be(3);
+        (await pullContext.DatasyncDeltaTokens.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken))
+            .Value.Should().Be(timestamp.ToUnixTimeMilliseconds());
+    }
+
+    private sealed class InMemoryDeltaTokenStore : IDeltaTokenStore
+    {
+        private readonly Dictionary<string, DateTimeOffset> tokens = [];
+
+        public int RollbackCount { get; private set; }
+
+        public Task<DateTimeOffset> GetDeltaTokenAsync(string queryId, CancellationToken cancellationToken = default)
+            => Task.FromResult(this.tokens.TryGetValue(queryId, out DateTimeOffset value) ? value : DateTimeOffset.FromUnixTimeMilliseconds(0L));
+
+        public Task ResetDeltaTokenAsync(string queryId, CancellationToken cancellationToken = default)
+        {
+            _ = this.tokens.Remove(queryId);
+            return Task.CompletedTask;
+        }
+
+        public Task<Action> SetDeltaTokenAsync(string queryId, DateTimeOffset value, CancellationToken cancellationToken = default)
+        {
+            bool existed = this.tokens.TryGetValue(queryId, out DateTimeOffset previous);
+            if (existed && previous.ToUnixTimeMilliseconds() == value.ToUnixTimeMilliseconds())
+            {
+                return Task.FromResult<Action>(static () => { });
+            }
+
+            this.tokens[queryId] = value;
+            return Task.FromResult<Action>(() =>
+            {
+                RollbackCount++;
+                if (existed)
+                {
+                    this.tokens[queryId] = previous;
+                }
+                else
+                {
+                    _ = this.tokens.Remove(queryId);
+                }
+            });
+        }
+    }
+
+    private sealed class ObservingDeltaTokenStore(IDeltaTokenStore inner, DeltaTokenCommandCountingInterceptor interceptor) : IDeltaTokenStore
+    {
+        private int selectsAfterLastGet;
+
+        public int SetCalls { get; private set; }
+
+        public int SelectsBetweenLastGetAndSet { get; private set; }
+
+        public int SelectsDuringSet { get; private set; }
+
+        public async Task<DateTimeOffset> GetDeltaTokenAsync(string queryId, CancellationToken cancellationToken = default)
+        {
+            DateTimeOffset result = await inner.GetDeltaTokenAsync(queryId, cancellationToken).ConfigureAwait(false);
+            this.selectsAfterLastGet = interceptor.DeltaTokenSelectCount;
+            return result;
+        }
+
+        public Task ResetDeltaTokenAsync(string queryId, CancellationToken cancellationToken = default)
+            => inner.ResetDeltaTokenAsync(queryId, cancellationToken);
+
+        public async Task<Action> SetDeltaTokenAsync(string queryId, DateTimeOffset value, CancellationToken cancellationToken = default)
+        {
+            SetCalls++;
+            int beforeSet = interceptor.DeltaTokenSelectCount;
+            SelectsBetweenLastGetAndSet += beforeSet - this.selectsAfterLastGet;
+            Action rollback = await inner.SetDeltaTokenAsync(queryId, value, cancellationToken).ConfigureAwait(false);
+            SelectsDuringSet += interceptor.DeltaTokenSelectCount - beforeSet;
+            return rollback;
+        }
+    }
+
+    private sealed class DeltaTokenCommandCountingInterceptor : DbCommandInterceptor
+    {
+        public int DeltaTokenCommandCount { get; private set; }
+
+        public int DeltaTokenSelectCount { get; private set; }
+
+        public void Reset()
+        {
+            DeltaTokenCommandCount = 0;
+            DeltaTokenSelectCount = 0;
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Record(command);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Record(command);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result)
+        {
+            Record(command);
+            return base.NonQueryExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Record(command);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        private void Record(DbCommand command)
+        {
+            if (command.CommandText.Contains("DatasyncDeltaTokens", StringComparison.OrdinalIgnoreCase))
+            {
+                DeltaTokenCommandCount++;
+                if (command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+                {
+                    DeltaTokenSelectCount++;
+                }
+            }
+        }
     }
     #endregion
 }

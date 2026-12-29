@@ -108,7 +108,7 @@ public class DefaultDeltaTokenStore_Tests : BaseTest
         DatasyncDeltaToken expected = new() { Id = "abc", Value = value.ToUnixTimeMilliseconds() };
         Func<Task> act = async () =>
         {
-            await DeltaTokenStore.SetDeltaTokenAsync("abc", value);
+            _ = await DeltaTokenStore.SetDeltaTokenAsync("abc", value);
             this.context.SaveChanges();
         };
         await act.Should().NotThrowAsync();
@@ -125,11 +125,133 @@ public class DefaultDeltaTokenStore_Tests : BaseTest
         DatasyncDeltaToken expected = new() { Id = "abc", Value = value.ToUnixTimeMilliseconds() };
         Func<Task> act = async () =>
         {
-            await DeltaTokenStore.SetDeltaTokenAsync("abc", value);
+            _ = await DeltaTokenStore.SetDeltaTokenAsync("abc", value);
             this.context.SaveChanges();
         };
 
         await act.Should().NotThrowAsync();
         this.context.DatasyncDeltaTokens.SingleOrDefault().Should().BeEquivalentTo(expected);
+    }
+
+    [Theory]
+    [MemberData(nameof(ClientTestData.InvalidIds), MemberType = typeof(ClientTestData))]
+    public async Task SetDeltaTokenAsync_Throws_InvalidId(string queryId)
+    {
+        Func<Task> act = async () => _ = await DeltaTokenStore.SetDeltaTokenAsync(queryId, DateTimeOffset.UtcNow);
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task SetDeltaTokenAsync_Rollback_DetachesAddedToken()
+    {
+        DateTimeOffset value = DateTimeOffset.UtcNow;
+        Action rollback = await DeltaTokenStore.SetDeltaTokenAsync("abc", value, TestContext.Current.CancellationToken);
+
+        DatasyncDeltaToken added = this.context.DatasyncDeltaTokens.Local.Should().ContainSingle(t => t.Id == "abc").Subject;
+        this.context.Entry(added).State.Should().Be(EntityState.Added);
+
+        rollback();
+
+        this.context.Entry(added).State.Should().Be(EntityState.Detached);
+        this.context.DatasyncDeltaTokens.Local.Should().BeEmpty();
+        this.context.SaveChanges();
+        (await this.context.DatasyncDeltaTokens.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SetDeltaTokenAsync_Rollback_RestoresPersistedToken()
+    {
+        DateTimeOffset initial = DateTimeOffset.UtcNow.AddDays(-1);
+        DateTimeOffset updated = DateTimeOffset.UtcNow;
+        DatasyncDeltaToken token = new() { Id = "abc", Value = initial.ToUnixTimeMilliseconds() };
+        this.context.DatasyncDeltaTokens.Add(token);
+        this.context.SaveChanges();
+
+        Action rollback = await DeltaTokenStore.SetDeltaTokenAsync("abc", updated, TestContext.Current.CancellationToken);
+
+        token.Value.Should().Be(updated.ToUnixTimeMilliseconds());
+        this.context.Entry(token).State.Should().Be(EntityState.Modified);
+
+        rollback();
+
+        token.Value.Should().Be(initial.ToUnixTimeMilliseconds());
+        this.context.Entry(token).State.Should().Be(EntityState.Unchanged);
+        this.context.SaveChanges();
+        (await this.context.DatasyncDeltaTokens.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken)).Value.Should().Be(initial.ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
+    public async Task SetDeltaTokenAsync_Rollback_RestoresUnsavedAddedToken()
+    {
+        DateTimeOffset first = DateTimeOffset.UtcNow.AddMinutes(-5);
+        DateTimeOffset second = DateTimeOffset.UtcNow;
+
+        _ = await DeltaTokenStore.SetDeltaTokenAsync("abc", first, TestContext.Current.CancellationToken);
+        DatasyncDeltaToken token = this.context.DatasyncDeltaTokens.Local.Should().ContainSingle(t => t.Id == "abc").Subject;
+        this.context.Entry(token).State.Should().Be(EntityState.Added);
+
+        Action secondRollback = await DeltaTokenStore.SetDeltaTokenAsync("abc", second, TestContext.Current.CancellationToken);
+        token.Value.Should().Be(second.ToUnixTimeMilliseconds());
+        this.context.Entry(token).State.Should().Be(EntityState.Added);
+
+        secondRollback();
+
+        token.Value.Should().Be(first.ToUnixTimeMilliseconds());
+        this.context.Entry(token).State.Should().Be(EntityState.Added);
+        this.context.SaveChanges();
+        (await this.context.DatasyncDeltaTokens.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken)).Value.Should().Be(first.ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
+    public async Task SetDeltaTokenAsync_Rollback_RestoresModifiedToken()
+    {
+        DateTimeOffset persisted = DateTimeOffset.UtcNow.AddDays(-2);
+        DateTimeOffset firstUpdate = DateTimeOffset.UtcNow.AddDays(-1);
+        DateTimeOffset secondUpdate = DateTimeOffset.UtcNow;
+
+        DatasyncDeltaToken token = new() { Id = "abc", Value = persisted.ToUnixTimeMilliseconds() };
+        this.context.DatasyncDeltaTokens.Add(token);
+        this.context.SaveChanges();
+
+        _ = await DeltaTokenStore.SetDeltaTokenAsync("abc", firstUpdate, TestContext.Current.CancellationToken);
+        this.context.Entry(token).State.Should().Be(EntityState.Modified);
+
+        Action secondRollback = await DeltaTokenStore.SetDeltaTokenAsync("abc", secondUpdate, TestContext.Current.CancellationToken);
+        token.Value.Should().Be(secondUpdate.ToUnixTimeMilliseconds());
+        this.context.Entry(token).State.Should().Be(EntityState.Modified);
+
+        secondRollback();
+
+        token.Value.Should().Be(firstUpdate.ToUnixTimeMilliseconds());
+        this.context.Entry(token).State.Should().Be(EntityState.Modified);
+        this.context.SaveChanges();
+        (await this.context.DatasyncDeltaTokens.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken)).Value.Should().Be(firstUpdate.ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
+    public async Task SetDeltaTokenAsync_Rollback_NoopWhenValueUnchanged()
+    {
+        DateTimeOffset value = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        DateTimeOffset sameMillisecond = value.AddTicks(500);
+
+        DatasyncDeltaToken persisted = new() { Id = "abc", Value = value.ToUnixTimeMilliseconds() };
+        this.context.DatasyncDeltaTokens.Add(persisted);
+        this.context.SaveChanges();
+
+        Action persistedRollback = await DeltaTokenStore.SetDeltaTokenAsync("abc", sameMillisecond, TestContext.Current.CancellationToken);
+        this.context.Entry(persisted).State.Should().Be(EntityState.Unchanged);
+        persistedRollback();
+        persisted.Value.Should().Be(value.ToUnixTimeMilliseconds());
+        this.context.Entry(persisted).State.Should().Be(EntityState.Unchanged);
+
+        _ = await DeltaTokenStore.SetDeltaTokenAsync("def", value, TestContext.Current.CancellationToken);
+        DatasyncDeltaToken added = this.context.DatasyncDeltaTokens.Local.Single(t => t.Id == "def");
+        this.context.Entry(added).State.Should().Be(EntityState.Added);
+
+        Action addedRollback = await DeltaTokenStore.SetDeltaTokenAsync("def", sameMillisecond, TestContext.Current.CancellationToken);
+        this.context.Entry(added).State.Should().Be(EntityState.Added);
+        addedRollback();
+        added.Value.Should().Be(value.ToUnixTimeMilliseconds());
+        this.context.Entry(added).State.Should().Be(EntityState.Added);
     }
 }
