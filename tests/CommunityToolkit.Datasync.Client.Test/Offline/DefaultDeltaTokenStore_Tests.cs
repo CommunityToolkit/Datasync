@@ -133,6 +133,28 @@ public class DefaultDeltaTokenStore_Tests : BaseTest
         this.context.DatasyncDeltaTokens.SingleOrDefault().Should().BeEquivalentTo(expected);
     }
 
+    [Fact]
+    public async Task SetDeltaTokenAsync_Updates_WhenUnsavedAdded()
+    {
+        DateTimeOffset initialValue = DateTimeOffset.UtcNow.AddMinutes(-5);
+        DateTimeOffset updatedValue = initialValue.AddMinutes(5);
+
+        _ = await DeltaTokenStore.SetDeltaTokenAsync("abc", initialValue, TestContext.Current.CancellationToken);
+        DatasyncDeltaToken token = this.context.DatasyncDeltaTokens.Local.Should().ContainSingle(t => t.Id == "abc").Subject;
+        token.Value.Should().Be(initialValue.ToUnixTimeMilliseconds());
+        this.context.Entry(token).State.Should().Be(EntityState.Added);
+
+        _ = await DeltaTokenStore.SetDeltaTokenAsync("abc", updatedValue, TestContext.Current.CancellationToken);
+        token.Value.Should().Be(updatedValue.ToUnixTimeMilliseconds());
+        this.context.Entry(token).State.Should().Be(EntityState.Added);
+
+        Action save = () => _ = this.context.SaveChanges();
+        save.Should().NotThrow();
+
+        List<DatasyncDeltaToken> persistedTokens = await this.context.DatasyncDeltaTokens.AsNoTracking().ToListAsync(TestContext.Current.CancellationToken);
+        persistedTokens.Should().ContainSingle().Which.Should().BeEquivalentTo(new DatasyncDeltaToken() { Id = "abc", Value = updatedValue.ToUnixTimeMilliseconds() });
+    }
+
     [Theory]
     [MemberData(nameof(ClientTestData.InvalidIds), MemberType = typeof(ClientTestData))]
     public async Task SetDeltaTokenAsync_Throws_InvalidId(string queryId)
