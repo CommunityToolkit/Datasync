@@ -125,4 +125,116 @@ public class SaveBarrier_Tests
         overlaps.Should().Be(0);
         this.sut.AcquireExclusiveAsync(Token).IsCompletedSuccessfully.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task AcquireSharedAsync_WhenUncontended_DoesNotRegisterCancellation()
+    {
+        TrackingSaveBarrier barrier = new();
+        using CancellationTokenSource source = new();
+
+        Task<IDisposable> firstTask = barrier.AcquireSharedAsync(source.Token);
+        firstTask.IsCompletedSuccessfully.Should().BeTrue();
+        barrier.RegistrationCount.Should().Be(0);
+        using IDisposable first = await firstTask;
+
+        // A second shared caller is also uncontended even with an exclusive waiter queued.
+        Task<IDisposable> waitingExclusive = barrier.AcquireExclusiveAsync(Token);
+        waitingExclusive.IsCompleted.Should().BeFalse();
+        barrier.RegistrationCount.Should().Be(1);
+
+        Task<IDisposable> secondTask = barrier.AcquireSharedAsync(source.Token);
+        secondTask.IsCompletedSuccessfully.Should().BeTrue();
+        barrier.RegistrationCount.Should().Be(1);
+
+        (await secondTask).Dispose();
+        first.Dispose();
+        (await waitingExclusive).Dispose();
+    }
+
+    [Fact]
+    public async Task AcquireExclusiveAsync_WhenUncontended_DoesNotRegisterCancellation()
+    {
+        TrackingSaveBarrier barrier = new();
+        using CancellationTokenSource source = new();
+
+        Task<IDisposable> acquireTask = barrier.AcquireExclusiveAsync(source.Token);
+        acquireTask.IsCompletedSuccessfully.Should().BeTrue();
+        barrier.RegistrationCount.Should().Be(0);
+
+        (await acquireTask).Dispose();
+    }
+
+    [Theory, CombinatorialData]
+    public async Task Acquire_WhenTokenAlreadyCancelled_ThrowsWithoutRegisteringOrAcquiring(bool shared)
+    {
+        TrackingSaveBarrier barrier = new();
+        using CancellationTokenSource source = new();
+        await source.CancelAsync();
+
+        Func<Task> act = () => shared ? barrier.AcquireSharedAsync(source.Token) : barrier.AcquireExclusiveAsync(source.Token);
+        await act.Should().ThrowAsync<OperationCanceledException>();
+
+        barrier.RegistrationCount.Should().Be(0);
+        Task<IDisposable> exclusive = barrier.AcquireExclusiveAsync(Token);
+        exclusive.IsCompletedSuccessfully.Should().BeTrue();
+        (await exclusive).Dispose();
+    }
+
+    [Theory, CombinatorialData]
+    public async Task Acquire_WhenContended_RegistersCancellation(bool shared)
+    {
+        TrackingSaveBarrier barrier = new();
+        using CancellationTokenSource source = new();
+        IDisposable held = await barrier.AcquireExclusiveAsync(Token);
+        barrier.RegistrationCount.Should().Be(0);
+
+        Task<IDisposable> waiting = shared ? barrier.AcquireSharedAsync(source.Token) : barrier.AcquireExclusiveAsync(source.Token);
+        waiting.IsCompleted.Should().BeFalse();
+        barrier.RegistrationCount.Should().Be(1);
+
+        held.Dispose();
+        (await waiting).Dispose();
+    }
+
+    [Theory, CombinatorialData]
+    public async Task Acquire_WhenGrantedBeforeCancellationCallbackRuns_SucceedsAndReleasesCleanly(bool shared)
+    {
+        using CancellationTokenSource source = new();
+        TrackingSaveBarrier barrier = new();
+        IDisposable held = await barrier.AcquireExclusiveAsync(Token);
+
+        // Simulate the race where the holder releases (granting the waiter) and the token cancels
+        // just as the waiter registers its cancellation callback.
+        barrier.BeforeRegister = () =>
+        {
+            held.Dispose();
+            source.Cancel();
+        };
+
+        Task<IDisposable> acquireTask = shared ? barrier.AcquireSharedAsync(source.Token) : barrier.AcquireExclusiveAsync(source.Token);
+        IDisposable acquired = await acquireTask;
+
+        barrier.RegistrationCount.Should().Be(1);
+        acquired.Dispose();
+
+        // Barrier must be fully released and immediately acquirable exclusively.
+        barrier.BeforeRegister = null;
+        Task<IDisposable> followUp = barrier.AcquireExclusiveAsync(Token);
+        followUp.IsCompletedSuccessfully.Should().BeTrue();
+        (await followUp).Dispose();
+    }
+
+    private sealed class TrackingSaveBarrier : SaveBarrier
+    {
+        public int RegistrationCount { get; private set; }
+
+        public Action BeforeRegister { get; set; }
+
+        internal override CancellationTokenRegistration RegisterCancellation(CancellationToken cancellationToken, Action callback)
+        {
+            RegistrationCount++;
+            BeforeRegister?.Invoke();
+            return base.RegisterCancellation(cancellationToken, callback);
+        }
+    }
 }
