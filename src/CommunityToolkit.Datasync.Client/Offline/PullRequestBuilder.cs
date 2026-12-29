@@ -53,6 +53,18 @@ public class PullRequestBuilder
     }
 
     /// <summary>
+    /// Determines whether other contexts can save changes while the pull is waiting for the service.  This setting is
+    /// in preview.  See <see cref="PullOptions.AllowSavesDuringPull"/> for its limits.
+    /// </summary>
+    /// <param name="enabled">If true, allow saves during the pull.</param>
+    /// <returns>The builder for chaining</returns>
+    public PullRequestBuilder AllowSavesDuringPull(bool enabled)
+    {
+        this.pullOptions.AllowSavesDuringPull = enabled;
+        return this;
+    }
+
+    /// <summary>
     /// Adds a pull request for the default query as setup in the <see cref="OfflineDbContext.OnDatasyncInitialization(DatasyncOfflineOptionsBuilder)"/>
     /// method of your database context.
     /// </summary>

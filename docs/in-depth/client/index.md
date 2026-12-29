@@ -287,6 +287,7 @@ As with the push operations, you can optionally specify a `PullOptions` object f
 
 * `ParallelOperations` specifies how many entity types are pulled in parallel.
 * `SaveAfterEveryServiceRequest` ensures `SaveChanges()` is called after every service request (default); otherwise it is only called at the end of the pull operation.
+* `AllowSavesDuringPull` (preview) lets other contexts save changes while the pull is waiting for the service.  See [Saving changes during a pull](#saving-changes-during-a-pull-preview).
 
 !!! warning
     The context is not thread-safe.  For that reason, service requests are done in parallel, but database updates are done sequentially.  This is normally not a problem because the service requests take much longer than the local database updates.
@@ -316,6 +317,25 @@ The first example uses the default options as established in the `OnDatasyncInit
 * The `HttpClient` can be customized.
 * The `Query` can be specified. By default, all entities in the table are pulled.
 * The `QueryId` is used to store the delta-token used in incremental sync.  It is generated if not provided.
+
+### Saving changes during a pull (preview)
+
+By default, saving a synchronizable entity waits until a running pull is complete, including all of its service requests.  On a slow or lost connection, that can take a long time.  Set `AllowSavesDuringPull` to let saves on other contexts go ahead while the pull is waiting for the service:
+
+    PullResult pullResult = await context.PullAsync(new PullOptions { AllowSavesDuringPull = true });
+
+!!! warning "Preview"
+    This setting is new and has had limited use in real applications.  Test it in your own application before you rely on it.  Its behavior may change based on feedback.
+
+If you save an entity of a type that is still being pulled, the pull stops for that entity type before it stores the next page.  This applies even if you saved a different entity of the same type.  Your change is kept, and `PullResult.LocalExceptions` contains a `DatasyncException` saying that there are pending operations.  Push the change and then pull again to continue from the last stored page.  Other entity types are not affected.
+
+There are some limits:
+
+* `SaveAfterEveryServiceRequest` must be `true`.  Otherwise, an `ArgumentValidationException` is thrown.
+* Saves still wait while `PushAsync()` is running.
+* Code that runs as part of a save (such as a `SavingChanges` or `SavedChanges` handler, or an `ISaveChangesInterceptor`) must not wait for a push, pull, discard, or delta-token reset.  The pull may be waiting for that save to finish.  Saving on another context is allowed.
+* Code that runs when the pull itself saves a page must not wait for a save on another context.
+* If you save within your own transaction, the pull can't see the change until you commit the transaction.
 
 ### Resetting delta-tokens
 

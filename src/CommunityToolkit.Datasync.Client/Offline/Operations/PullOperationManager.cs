@@ -24,8 +24,9 @@ namespace CommunityToolkit.Datasync.Client.Offline.Operations;
 /// The internals of a single pull operation.
 /// </summary>
 /// <remarks>
-/// The synchronization lock is already assumed to be in place.  The internals do not do
-/// interim saves of data.
+/// The operation lock is already assumed to be in place.  So is the synchronization lock, unless
+/// <see cref="PullOptions.AllowSavesDuringPull"/> is set.  In that case, the save barrier is held here while
+/// each page is stored.
 /// </remarks>
 /// <param name="context">The <see cref="OfflineDbContext"/> to use for saving data</param>
 /// <param name="synchronizableTypes">The list of synchronizable types that the pull operation should support.</param>
@@ -72,11 +73,23 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
             EntityMetadata? currentMetadata = null;
             Stack<Action> rollback = new();
             int pageAdditions = 0, pageDeletions = 0, pageReplacements = 0;
+            IDisposable? saveBarrier = null;
 
             try
             {
+                if (pullOptions.AllowSavesDuringPull)
+                {
+                    saveBarrier = await LockManager.SaveBarrier.AcquireExclusiveAsync(cancellationToken).ConfigureAwait(false);
+                }
+
                 if (pullResponse.Items.Any())
                 {
+                    // Don't overwrite a change that was saved after the pull started.
+                    if (pullOptions.AllowSavesDuringPull)
+                    {
+                        await context.QueueManager.ThrowIfOperationsInQueueAsync(pullResponse.EntityType, cancellationToken).ConfigureAwait(false);
+                    }
+
                     DateTimeOffset lastSynchronization = await DeltaTokenStore.GetDeltaTokenAsync(pullResponse.QueryId, cancellationToken).ConfigureAwait(false);
                     DateTimeOffset latestUpdate = latestUpdates.TryGetValue(pullResponse.QueryId, out DateTimeOffset trackedUpdate) && trackedUpdate > lastSynchronization
                         ? trackedUpdate
@@ -148,6 +161,8 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     result.AddOperations(pageAdditions, pageDeletions, pageReplacements);
                     pageAdditions = pageDeletions = pageReplacements = 0;
 
+                    // Event handlers may save changes, so release the barrier first.
+                    saveBarrier?.Dispose();
                     context.SendSynchronizationEvent(new SynchronizationEventArgs()
                     {
                         EventType = SynchronizationEventType.ItemsCommitted,
@@ -172,6 +187,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     }
                 }
 
+                saveBarrier?.Dispose();
                 if (pullResponse.Completed)
                 {
                     context.SendSynchronizationEvent(new SynchronizationEventArgs()
@@ -197,6 +213,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     undo();
                 }
 
+                saveBarrier?.Dispose();
                 result.AddRolledBackOperations(pageAdditions + pageDeletions + pageReplacements);
                 result.AddLocalException(currentMetadata, ex);
                 context.SendSynchronizationEvent(new SynchronizationEventArgs()
@@ -207,6 +224,10 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     Exception = ex,
                     EntityMetadata = currentMetadata
                 });
+            }
+            finally
+            {
+                saveBarrier?.Dispose();
             }
         });
 
@@ -295,7 +316,13 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
         await serviceRequestQueue.WhenComplete();
         await databaseUpdateQueue.WhenComplete();
-        _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
+
+        // If saves are allowed, then every page is already stored, and it is not safe to write without the barrier.
+        if (!pullOptions.AllowSavesDuringPull)
+        {
+            _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
+        }
+
         return result;
     }
 
