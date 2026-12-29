@@ -5,7 +5,7 @@ Datasync 11.0.0 targets .NET 11 (`net11.0`). Use Datasync 10.x if your client st
 !!! note "Blazor WebAssembly"
     Use [online operations](online.md) in the browser. [Offline SQLite is not supported on Blazor WASM](advanced/blazor-wasm.md).
 
-This guide primary deals with offline operations.  For online operations, see the [Online operations guide](./online.md).
+This guide primary deals with offline operations.  For online operations, see the [Online operations guide](./online.md).  If you are building a non-.NET client (such as Flutter/Dart, Swift, Kotlin, or TypeScript), see the [Client-server wire protocol guide](../protocol/index.md).
 
 ## Creating an offline-capable DbContext
 

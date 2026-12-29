@@ -68,6 +68,10 @@ nav:
       - Advanced topics:
         - MAUI AOT: in-depth/client/advanced/maui-aot.md
         - "Blazor WASM support": in-depth/client/advanced/blazor-wasm.md
+    - Protocol:
+      - Overview & wire format: in-depth/protocol/index.md
+      - CRUD & querying: in-depth/protocol/operations.md
+      - Offline synchronization: in-depth/protocol/offline-sync.md
   - Samples:
       - Todo App:
         - Prerequisites: samples/todoapp/prerequisites.md
