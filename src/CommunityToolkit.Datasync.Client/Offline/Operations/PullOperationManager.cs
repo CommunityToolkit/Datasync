@@ -11,6 +11,7 @@ using CommunityToolkit.Datasync.Client.Threading;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
@@ -53,15 +54,26 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
         ArgumentValidationException.ThrowIfNotValid(pullOptions, nameof(pullOptions));
         PullResult result = new();
 
+        // Queries with a page that could not be stored.  Storing a later page would move the delta-token past the
+        // missing rows, so the rest of the query is left for the next pull.
+        ConcurrentDictionary<string, bool> stoppedQueries = new();
+
         QueueHandler<PullResponse> databaseUpdateQueue = new(1, async pullResponse =>
         {
+            if (stoppedQueries.ContainsKey(pullResponse.QueryId))
+            {
+                return;
+            }
+
             EntityMetadata? currentMetadata = null;
+            Stack<Action> rollback = new();
 
             try
             {
                 if (pullResponse.Items.Any())
                 {
                     DateTimeOffset lastSynchronization = await DeltaTokenStore.GetDeltaTokenAsync(pullResponse.QueryId, cancellationToken).ConfigureAwait(false);
+                    DateTimeOffset latestUpdate = lastSynchronization;
                     foreach (object item in pullResponse.Items)
                     {
                         EntityMetadata metadata = EntityResolver.GetEntityMetadata(item, pullResponse.EntityType);
@@ -70,11 +82,13 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
                         if (originalEntity is null && !metadata.Deleted)
                         {
-                            _ = context.Add(item);
+                            EntityEntry addedEntry = context.Add(item);
+                            rollback.Push(() => addedEntry.State = EntityState.Detached);
                             result.IncrementAdditions();
                         }
                         else if (originalEntity is not null && metadata.Deleted)
                         {
+                            rollback.Push(CreateRollback(context.Entry(originalEntity)));
                             _ = context.Remove(originalEntity);
                             result.IncrementDeletions();
                         }
@@ -89,6 +103,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
                             EntityEntry originalEntry = context.Entry(originalEntity);
                             EntityEntry newEntry = context.Entry(item);
+                            rollback.Push(CreateRollback(originalEntry));
 
                             // Only copy properties that are not marked with [JsonIgnore]
                             foreach (IProperty property in originalEntry.Metadata.GetProperties())
@@ -102,24 +117,40 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                             result.IncrementReplacements();
                         }
 
-                        if (metadata.UpdatedAt > lastSynchronization)
+                        if (metadata.UpdatedAt > latestUpdate)
                         {
-                            lastSynchronization = metadata.UpdatedAt.Value;
-                            bool isAdded = await DeltaTokenStore.SetDeltaTokenAsync(pullResponse.QueryId, metadata.UpdatedAt.Value, cancellationToken).ConfigureAwait(false);
-                            if (isAdded)
-                            {
-                                // Sqlite oddity - you can't add then update; it changes the change type to UPDATE, which then fails.
-                                _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
-                            }
+                            latestUpdate = metadata.UpdatedAt.Value;
                         }
 
                         currentMetadata = null;
+                    }
+
+                    // The next pull asks for rows after the delta-token.  Until the last page is stored, there may be more
+                    // rows with the same timestamp to come, so stay one millisecond (the token's precision) behind.
+                    DateTimeOffset checkpoint = pullResponse.Completed ? latestUpdate : latestUpdate.AddMilliseconds(-1);
+                    if (checkpoint > lastSynchronization)
+                    {
+                        DatasyncDeltaToken? originalToken = await context.DatasyncDeltaTokens.FindAsync([pullResponse.QueryId], cancellationToken).ConfigureAwait(false);
+                        if (originalToken is not null)
+                        {
+                            rollback.Push(CreateRollback(context.Entry(originalToken)));
+                        }
+
+                        bool isAdded = await DeltaTokenStore.SetDeltaTokenAsync(pullResponse.QueryId, checkpoint, cancellationToken).ConfigureAwait(false);
+                        if (isAdded)
+                        {
+                            DatasyncDeltaToken addedToken = context.DatasyncDeltaTokens.Local.Single(t => t.Id == pullResponse.QueryId);
+                            rollback.Push(() => context.Entry(addedToken).State = EntityState.Detached);
+                        }
                     }
 
                     if (pullOptions.SaveAfterEveryServiceRequest)
                     {
                         _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
                     }
+
+                    // The page is stored, or is waiting for the final save.  An exception from an event handler must not undo it.
+                    rollback.Clear();
 
                     context.SendSynchronizationEvent(new SynchronizationEventArgs()
                     {
@@ -149,7 +180,13 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
             {
                 // An exception is thrown in the local processing section of the pull operation.  We can't
                 // handle it properly, so we add it to the result and send a synchronization event to allow
-                // the developer to capture the exception.
+                // the developer to capture the exception.  Undo the page so that the final save doesn't store part of it.
+                _ = stoppedQueries.TryAdd(pullResponse.QueryId, true);
+                while (rollback.TryPop(out Action? undo))
+                {
+                    undo();
+                }
+
                 result.AddLocalException(currentMetadata, ex);
                 context.SendSynchronizationEvent(new SynchronizationEventArgs()
                 {
@@ -206,7 +243,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
                     databaseUpdateQueue.Enqueue(new PullResponse(pullRequest.EntityType, pullRequest.QueryId, page.Items, totalCount, itemsProcessed, completed));
                 }
-                while (!completed);
+                while (!completed && !stoppedQueries.ContainsKey(pullRequest.QueryId));
             }
             catch (DatasyncPullException ex)
             {
@@ -249,6 +286,22 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
         await databaseUpdateQueue.WhenComplete();
         _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
         return result;
+    }
+
+    /// <summary>
+    /// Creates an action that returns a tracked entity to its current values and state.
+    /// </summary>
+    /// <param name="entry">The entry for the entity that is about to be changed.</param>
+    /// <returns>The action that undoes later changes to the entity.</returns>
+    private static Action CreateRollback(EntityEntry entry)
+    {
+        EntityState state = entry.State;
+        PropertyValues values = entry.CurrentValues.Clone();
+        return () =>
+        {
+            entry.CurrentValues.SetValues(values);
+            entry.State = state;
+        };
     }
 
     /// <summary>
