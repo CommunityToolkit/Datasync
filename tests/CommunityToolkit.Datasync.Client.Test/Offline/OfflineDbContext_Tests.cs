@@ -2985,6 +2985,144 @@ public class OfflineDbContext_Tests : BaseTest
         (await GetTitles(check)).Keys.Should().BeEquivalentTo("page1", "page2");
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task PullAsync_AllowSavesDuringPull_EmptyOrFailedResponse_DoesNotWaitForSaveBarrier(HttpStatusCode statusCode)
+    {
+        await using TestDbContext pullContext = CreateContext();
+        UseRoutes(pullContext, _ => statusCode == HttpStatusCode.OK
+            ? CreateResponse([])
+            : new HttpResponseMessage(statusCode));
+
+        ConcurrentQueue<SynchronizationEventArgs> events = new();
+        pullContext.SynchronizationProgress += (_, args) => events.Enqueue(args);
+
+        using (await LockManager.SaveBarrier.AcquireSharedAsync(TestContext.Current.CancellationToken))
+        {
+            PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], AllowSaves, TestContext.Current.CancellationToken)
+                .WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+            if (statusCode == HttpStatusCode.OK)
+            {
+                result.IsSuccessful.Should().BeTrue();
+                result.OperationCount.Should().Be(0);
+                events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded && e.Exception == null);
+            }
+            else
+            {
+                result.IsSuccessful.Should().BeFalse();
+                result.FailedRequests.Should().ContainSingle();
+                events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded && e.Exception is Client.Exceptions.DatasyncPullException);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PullAsync_AllowSavesDuringPull_MultiPageFailedFinalPage_DoesNotWaitForSaveBarrier()
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        TaskCompletionSource page1Committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releasePage2 = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using TestDbContext pullContext = CreateContext();
+        pullContext.Configurator = o => o.UseHttpClient(new HttpClient(new AsyncHandler(async (request, cancellationToken) =>
+        {
+            if (request.RequestUri!.Query == "?$skip=1")
+            {
+                await releasePage2.Task.WaitAsync(cancellationToken);
+                return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+            }
+
+            return CreateResponse([CreateMovie("first", time)], "$skip=1");
+        })) { BaseAddress = new Uri("https://test.zumo.net") });
+
+        ConcurrentQueue<SynchronizationEventArgs> events = new();
+        pullContext.SynchronizationProgress += (_, args) =>
+        {
+            events.Enqueue(args);
+            if (args.EventType == SynchronizationEventType.ItemsCommitted)
+            {
+                _ = page1Committed.TrySetResult();
+            }
+        };
+
+        Task<PullResult> pull = pullContext.PullAsync([typeof(ClientMovie)], AllowSaves, TestContext.Current.CancellationToken);
+        await page1Committed.Task.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+        using (await LockManager.SaveBarrier.AcquireSharedAsync(TestContext.Current.CancellationToken))
+        {
+            _ = releasePage2.TrySetResult();
+            PullResult result = await pull.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+            result.IsSuccessful.Should().BeFalse();
+            result.FailedRequests.Should().ContainSingle();
+            events.Should().ContainSingle(e => e.EventType == SynchronizationEventType.PullEnded && e.Exception is Client.Exceptions.DatasyncPullException);
+        }
+
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds() - 1);
+    }
+
+    [Fact]
+    public async Task PullAsync_AllowSavesDuringPull_MultiPageEmptyFinalPage_WaitsForSaveBarrierAndReleasesBeforePullEnded()
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        TaskCompletionSource page1Committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource page2Fetched = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releasePage2 = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int fetchedCount = 0;
+        bool pullEndedSawBarrierFree = false;
+
+        await using TestDbContext pullContext = CreateContext();
+        pullContext.Configurator = o => o.UseHttpClient(new HttpClient(new AsyncHandler(async (request, cancellationToken) =>
+        {
+            if (request.RequestUri!.Query == "?$skip=1")
+            {
+                await releasePage2.Task.WaitAsync(cancellationToken);
+                return CreateResponse([]);
+            }
+
+            return CreateResponse([CreateMovie("first", time)], "$skip=1");
+        })) { BaseAddress = new Uri("https://test.zumo.net") });
+
+        pullContext.SynchronizationProgress += (_, args) =>
+        {
+            if (args.EventType == SynchronizationEventType.ItemsCommitted)
+            {
+                _ = page1Committed.TrySetResult();
+            }
+            else if (args.EventType == SynchronizationEventType.ItemsFetched && Interlocked.Increment(ref fetchedCount) == 2)
+            {
+                _ = page2Fetched.TrySetResult();
+            }
+            else if (args.EventType == SynchronizationEventType.PullEnded)
+            {
+                using IDisposable check = LockManager.SaveBarrier.AcquireExclusiveAsync(TestContext.Current.CancellationToken)
+                    .WaitAsync(SaveTimeout, TestContext.Current.CancellationToken)
+                    .GetAwaiter()
+                    .GetResult();
+                pullEndedSawBarrierFree = true;
+            }
+        };
+
+        Task<PullResult> pull = pullContext.PullAsync([typeof(ClientMovie)], AllowSaves, TestContext.Current.CancellationToken);
+        await page1Committed.Task.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+        using (await LockManager.SaveBarrier.AcquireSharedAsync(TestContext.Current.CancellationToken))
+        {
+            _ = releasePage2.TrySetResult();
+            await page2Fetched.Task.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+            (await Task.WhenAny(pull, Task.Delay(100, TestContext.Current.CancellationToken))).Should().NotBeSameAs(pull);
+        }
+
+        PullResult result = await pull.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeTrue();
+        pullEndedSawBarrierFree.Should().BeTrue();
+        pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds());
+    }
+
     private static async Task AssertLocksAreFree(StalledPull stalled)
     {
         await using TestDbContext context = stalled.CreateSaveContext();

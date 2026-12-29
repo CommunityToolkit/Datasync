@@ -140,12 +140,19 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
             try
             {
-                if (pullOptions.AllowSavesDuringPull)
+                bool hasItems = pullResponse.Items.Any();
+                DateTimeOffset finalUpdate = default;
+                bool finalizeDeltaToken = !hasItems
+                    && pullResponse.Completed
+                    && pullResponse.Exception is null
+                    && latestUpdates.TryGetValue(pullResponse.QueryId, out finalUpdate);
+
+                if (pullOptions.AllowSavesDuringPull && (hasItems || finalizeDeltaToken))
                 {
                     saveBarrier = await LockManager.SaveBarrier.AcquireExclusiveAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                if (pullResponse.Items.Any())
+                if (hasItems)
                 {
                     // Don't overwrite a change that was saved after the pull started.
                     if (pullOptions.AllowSavesDuringPull)
@@ -236,7 +243,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                         QueryId = pullResponse.QueryId
                     });
                 }
-                else if (pullResponse.Completed && pullResponse.Exception is null && latestUpdates.TryGetValue(pullResponse.QueryId, out DateTimeOffset finalUpdate))
+                else if (finalizeDeltaToken)
                 {
                     DateTimeOffset lastSynchronization = await DeltaTokenStore.GetDeltaTokenAsync(pullResponse.QueryId, cancellationToken).ConfigureAwait(false);
                     if (await TryAdvanceDeltaTokenAsync(pullResponse.QueryId, finalUpdate, lastSynchronization, rollback, cancellationToken).ConfigureAwait(false))
