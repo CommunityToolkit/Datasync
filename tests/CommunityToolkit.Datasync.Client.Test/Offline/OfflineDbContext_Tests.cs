@@ -2432,6 +2432,420 @@ public class OfflineDbContext_Tests : BaseTest
     }
     #endregion
 
+    #region Saving during a pull
+    public enum SaveHook { SavingChanges, SavedChanges, AsyncInterceptor }
+
+    private static readonly TimeSpan SaveTimeout = TimeSpan.FromSeconds(10);
+    private static readonly PullOptions AllowSaves = new() { AllowSavesDuringPull = true };
+
+    [Fact]
+    public async Task PullAsync_AllowSavesDuringPull_WithoutSavePerPage_Throws()
+    {
+        PullOptions options = new() { AllowSavesDuringPull = true, SaveAfterEveryServiceRequest = false };
+
+        Func<Task> withOptions = () => this.context.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+        Func<Task> withBuilder = () => this.context.PullAsync(cfg => cfg.AllowSavesDuringPull(true).SaveAfterEveryServiceRequest(false).AddPullRequest<ClientMovie>(), TestContext.Current.CancellationToken);
+
+        (await withOptions.Should().ThrowAsync<ArgumentValidationException>()).Which.ValidationErrors.Should().ContainSingle();
+        await withBuilder.Should().ThrowAsync<ArgumentValidationException>();
+        this.context.Handler.Requests.Should().BeEmpty();
+    }
+
+    [Theory, CombinatorialData]
+    public async Task SaveChanges_DuringDefaultPull_Waits(bool sync)
+    {
+        using StalledPull stalled = new();
+        Task<PullResult> pull = await stalled.StartAsync(new PullOptions());
+        await using TestDbContext saveContext = stalled.CreateSaveContext();
+        saveContext.Movies.Add(CreateMovie("local", DateTimeOffset.UtcNow));
+
+        Task save = SaveAsync(saveContext, sync);
+
+        (await Task.WhenAny(save, Task.Delay(100, TestContext.Current.CancellationToken))).Should().NotBeSameAs(save);
+        stalled.Release();
+        (await pull).IsSuccessful.Should().BeTrue();
+        await save;
+        (await GetTitles(saveContext)).Keys.Should().BeEquivalentTo("page1", "page2", "local");
+    }
+
+    [Theory, CombinatorialData]
+    public async Task SaveChanges_WithNothingToQueue_DoesNotWaitForDefaultPull(bool sync)
+    {
+        using StalledPull stalled = new();
+        Task<PullResult> pull = await stalled.StartAsync(new PullOptions());
+        await using TestDbContext saveContext = stalled.CreateSaveContext();
+        saveContext.EntitySet1.Add(new Entity1("local", DateTimeOffset.UtcNow, "1"));
+
+        await SaveAsync(saveContext, sync).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+        stalled.Release();
+        (await pull).IsSuccessful.Should().BeTrue();
+    }
+
+    [Theory, CombinatorialData]
+    public async Task SaveChanges_OfOtherType_DuringPull_DoesNotWaitOrStopPull(bool sync)
+    {
+        using StalledPull stalled = new();
+        Task<PullResult> pull = await stalled.StartAsync(AllowSaves);
+        await using TestDbContext saveContext = stalled.CreateSaveContext();
+        saveContext.EntitySet3.Add(new Entity3("local", DateTimeOffset.UtcNow, "1"));
+
+        await SaveAsync(saveContext, sync).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+        stalled.Release();
+        (await pull).IsSuccessful.Should().BeTrue();
+        (await GetTitles(saveContext)).Keys.Should().BeEquivalentTo("page1", "page2");
+        saveContext.DatasyncOperationsQueue.AsNoTracking().Should().ContainSingle(o => o.ItemId == "local");
+    }
+
+    [Theory, CombinatorialData]
+    public async Task SaveChanges_OfSameType_DuringPull_StopsThatTypeAndRecovers(bool sync, bool sameRow)
+    {
+        using StalledPull stalled = new();
+        string id = sameRow ? "page2" : "local";
+        await using TestDbContext saveContext = stalled.CreateSaveContext();
+        if (sameRow)
+        {
+            saveContext.Movies.Add(CreateMovie(id, StalledPull.Time.AddDays(-1), "before"));
+            await saveContext.SaveChangesAsync(true, false, TestContext.Current.CancellationToken);
+        }
+
+        Task<PullResult> pull = await stalled.StartAsync(AllowSaves, typeof(ClientMovie), typeof(Entity3));
+        if (sameRow)
+        {
+            saveContext.Movies.Single(m => m.Id == id).Title = "edited";
+        }
+        else
+        {
+            saveContext.Movies.Add(CreateMovie(id, StalledPull.Time, "edited"));
+        }
+
+        await SaveAsync(saveContext, sync).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+        stalled.Release();
+        PullResult stopped = await pull;
+
+        // The page before the save is stored, the change is kept, and the token stays behind the page that was not stored.
+        stopped.LocalExceptions.Values.Should().ContainSingle().Which.Should().BeOfType<DatasyncException>()
+            .Which.Message.Should().Contain("pending operations");
+        (await GetTitles(saveContext)).Should().BeEquivalentTo(new Dictionary<string, string> { ["page1"] = "title", [id] = "edited" });
+        DatasyncDeltaToken token = saveContext.DatasyncDeltaTokens.AsNoTracking().Single(t => t.Id == typeof(ClientMovie).FullName);
+        token.Value.Should().Be(StalledPull.Time.ToUnixTimeMilliseconds() - 1);
+
+        // The other entity type is not affected.
+        saveContext.EntitySet3.AsNoTracking().Should().ContainSingle(e => e.Id == "other");
+
+        (await saveContext.PushAsync(TestContext.Current.CancellationToken)).IsSuccessful.Should().BeTrue();
+        await using TestDbContext pullContext = stalled.CreateSaveContext();
+        (await pullContext.PullAsync([typeof(ClientMovie)], AllowSaves, TestContext.Current.CancellationToken)).IsSuccessful.Should().BeTrue();
+        (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo(new[] { "page1", "page2", id }.Distinct());
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenQueuedChangeIsNotCommittedYet_WaitsAndDoesNotOverwriteIt()
+    {
+        using StalledPull stalled = new();
+        await using TestDbContext saveContext = stalled.CreateSaveContext();
+        saveContext.Movies.Add(CreateMovie("page2", StalledPull.Time.AddDays(-1), "before"));
+        await saveContext.SaveChangesAsync(true, false, TestContext.Current.CancellationToken);
+        Task<PullResult> pull = await stalled.StartAsync(AllowSaves);
+
+        // SavingChanges is raised after the operation is created, but before it is in the database.
+        saveContext.SavingChanges += (_, _) =>
+        {
+            stalled.ReleaseAndWaitForPageAsync().GetAwaiter().GetResult();
+            pull.IsCompleted.Should().BeFalse();
+        };
+        saveContext.Movies.Single(m => m.Id == "page2").Title = "edited";
+        await saveContext.SaveChangesAsync(TestContext.Current.CancellationToken).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+
+        (await pull).IsSuccessful.Should().BeFalse();
+        (await GetTitles(saveContext))["page2"].Should().Be("edited");
+    }
+
+    [Theory, CombinatorialData]
+    public async Task SaveChanges_OnOtherContextWithinSave_DoesNotDeadlock(SaveHook hook, bool sync, bool pullIsWaiting)
+    {
+        using StalledPull stalled = new();
+        await using TestDbContext inner = stalled.CreateSaveContext();
+        int nested = 0;
+        async Task SaveInner()
+        {
+            if (pullIsWaiting)
+            {
+                await stalled.ReleaseAndWaitForPageAsync();
+            }
+
+            inner.EntitySet3.Add(new Entity3("inner", DateTimeOffset.UtcNow, "1"));
+            nested += await inner.SaveChangesAsync(TestContext.Current.CancellationToken).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+        }
+
+        await using TestDbContext outer = stalled.CreateSaveContext(o =>
+        {
+            if (hook == SaveHook.AsyncInterceptor)
+            {
+                o.AddInterceptors(new SavedInterceptor(SaveInner));
+            }
+        });
+        if (hook == SaveHook.SavingChanges)
+        {
+            outer.SavingChanges += (_, _) => SaveInner().GetAwaiter().GetResult();
+        }
+        else if (hook == SaveHook.SavedChanges)
+        {
+            outer.SavedChanges += (_, _) => SaveInner().GetAwaiter().GetResult();
+        }
+
+        Task<PullResult> pull = pullIsWaiting ? await stalled.StartAsync(AllowSaves) : null;
+        outer.EntitySet3.Add(new Entity3("outer", DateTimeOffset.UtcNow, "1"));
+        await SaveAsync(outer, sync);
+
+        nested.Should().Be(2); // The entity and its queued operation
+        outer.DatasyncOperationsQueue.AsNoTracking().Select(o => o.ItemId).Should().BeEquivalentTo("outer", "inner");
+        if (pull is not null)
+        {
+            (await pull).IsSuccessful.Should().BeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task PushAsync_OnOtherContextWithinSave_DoesNotDeadlock()
+    {
+        using StalledPull stalled = new();
+        await using TestDbContext outer = stalled.CreateSaveContext();
+        await using TestDbContext inner = stalled.CreateSaveContext();
+        PushResult result = null;
+        outer.SavedChanges += (_, _) => result = inner.PushAsync(TestContext.Current.CancellationToken)
+            .WaitAsync(SaveTimeout, TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+
+        outer.Movies.Add(CreateMovie("local", DateTimeOffset.UtcNow));
+        await outer.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        result.CompletedOperations.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task OtherSyncOperations_DuringPullThatAllowsSaves_Wait()
+    {
+        using StalledPull stalled = new();
+        Task<PullResult> pull = await stalled.StartAsync(AllowSaves);
+        await using TestDbContext push = stalled.CreateSaveContext();
+        await using TestDbContext discard = stalled.CreateSaveContext();
+        await using TestDbContext reset = stalled.CreateSaveContext();
+
+        Task[] operations =
+        [
+            push.PushAsync(TestContext.Current.CancellationToken),
+            discard.DiscardOperationsAsync(_ => false, TestContext.Current.CancellationToken),
+            reset.ResetDeltaTokenAsync("unused", TestContext.Current.CancellationToken)
+        ];
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+
+        operations.Should().OnlyContain(o => !o.IsCompleted);
+        stalled.Release();
+        (await pull).IsSuccessful.Should().BeTrue();
+        await Task.WhenAll(operations);
+    }
+
+    [Theory, CombinatorialData]
+    public async Task SaveChangesAsync_CancelledWhileWaiting_LeavesLocksUsable(bool waitForPush)
+    {
+        using StalledPull stalled = new();
+        await using TestDbContext pushContext = stalled.CreateSaveContext();
+        pushContext.EntitySet3.Add(new Entity3("push", DateTimeOffset.UtcNow, "1"));
+        await pushContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        Task running = waitForPush ? await stalled.StartPushAsync(pushContext) : await stalled.StartAsync(new PullOptions());
+        await using TestDbContext saveContext = stalled.CreateSaveContext();
+        saveContext.EntitySet3.Add(new Entity3("local", DateTimeOffset.UtcNow, "1"));
+        using CancellationTokenSource source = new(TimeSpan.FromMilliseconds(100));
+
+        Func<Task> save = () => saveContext.SaveChangesAsync(source.Token);
+
+        await save.Should().ThrowAsync<OperationCanceledException>();
+        stalled.Release();
+        await running;
+        await saveContext.SaveChangesAsync(TestContext.Current.CancellationToken).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+        await AssertLocksAreFree(stalled);
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_Cancelled_LeavesLocksUsable(bool whileWaitingForSave)
+    {
+        using StalledPull stalled = new();
+        using CancellationTokenSource source = new();
+        Task<PullResult> pull = await stalled.StartAsync(AllowSaves, source.Token);
+        if (whileWaitingForSave)
+        {
+            using (await LockManager.SaveBarrier.AcquireSharedAsync(TestContext.Current.CancellationToken))
+            {
+                await stalled.ReleaseAndWaitForPageAsync();
+                await source.CancelAsync();
+                (await pull.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken)).IsSuccessful.Should().BeFalse();
+            }
+        }
+        else
+        {
+            await source.CancelAsync();
+            (await pull.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken)).IsSuccessful.Should().BeFalse();
+            stalled.Release();
+        }
+
+        await AssertLocksAreFree(stalled);
+        await using TestDbContext check = stalled.CreateSaveContext();
+        (await GetTitles(check)).Keys.Should().BeEquivalentTo("page1", "page2");
+    }
+
+    private static async Task AssertLocksAreFree(StalledPull stalled)
+    {
+        await using TestDbContext context = stalled.CreateSaveContext();
+        context.EntitySet3.Add(new Entity3("check", DateTimeOffset.UtcNow, "1"));
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+        (await context.PushAsync(TestContext.Current.CancellationToken).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken)).IsSuccessful.Should().BeTrue();
+        (await context.PullAsync([typeof(ClientMovie)], AllowSaves, TestContext.Current.CancellationToken).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken)).IsSuccessful.Should().BeTrue();
+    }
+
+    private static Task SaveAsync(TestDbContext context, bool sync)
+        => sync ? Task.Run(() => context.SaveChanges()) : context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+    /// <summary>
+    /// A pull of two pages of movies that share a timestamp, where the service holds back the second page.  All the
+    /// contexts use the same database and service.  Each has its own connection, since a connection isn't thread-safe.
+    /// </summary>
+    private sealed class StalledPull : IDisposable
+    {
+        public static readonly DateTimeOffset Time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+
+        private readonly string databasePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.db");
+        private readonly List<SqliteConnection> connections = [];
+        private readonly TaskCompletionSource stalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource pageFetched = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TestDbContext pullContext;
+        private bool stallPush;
+
+        public async Task<Task<PullResult>> StartAsync(PullOptions options, params Type[] types)
+            => await StartAsync(options, TestContext.Current.CancellationToken, types);
+
+        public async Task<Task<PullResult>> StartAsync(PullOptions options, CancellationToken cancellationToken, params Type[] types)
+        {
+            this.pullContext = CreateSaveContext();
+            this.pullContext.SynchronizationProgress += (_, e) =>
+            {
+                if (e.EventType == SynchronizationEventType.ItemsFetched && e.EntityType == typeof(ClientMovie) && e.ItemsProcessed == 2)
+                {
+                    _ = this.pageFetched.TrySetResult();
+                }
+            };
+            TaskCompletionSource firstPageStored = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            this.pullContext.SynchronizationProgress += (_, e) =>
+            {
+                if (e.EventType == SynchronizationEventType.ItemsCommitted && e.EntityType == typeof(ClientMovie))
+                {
+                    _ = firstPageStored.TrySetResult();
+                }
+            };
+            Task<PullResult> pull = this.pullContext.PullAsync(types.Length == 0 ? [typeof(ClientMovie)] : types, options, cancellationToken);
+            await Task.WhenAll(this.stalled.Task, firstPageStored.Task).WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+            return pull;
+        }
+
+        public async Task<Task<PushResult>> StartPushAsync(TestDbContext context)
+        {
+            this.stallPush = true;
+            Task<PushResult> push = context.PushAsync(TestContext.Current.CancellationToken);
+            await this.stalled.Task.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+            return push;
+        }
+
+        public void Release()
+            => this.released.TrySetResult();
+
+        /// <summary>
+        /// Lets the second page through, and gives the pull time to reach the point where it stores the page.
+        /// </summary>
+        public async Task ReleaseAndWaitForPageAsync()
+        {
+            Release();
+            await this.pageFetched.Task.WaitAsync(SaveTimeout, TestContext.Current.CancellationToken);
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+
+        public TestDbContext CreateSaveContext(Action<DbContextOptionsBuilder<TestDbContext>> configureOptions = null)
+        {
+            SqliteConnection connection = new($"Data Source={this.databasePath};Pooling=False");
+            this.connections.Add(connection);
+            connection.Open();
+            TestDbContext context = CreateContext(connection, configureOptions);
+            context.Configurator = o => o.UseHttpClient(new HttpClient(new AsyncHandler(RespondAsync)) { BaseAddress = new Uri("https://test.zumo.net") });
+            return context;
+        }
+
+        private async Task<HttpResponseMessage> RespondAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method != HttpMethod.Get)
+            {
+                if (this.stallPush)
+                {
+                    await StallAsync(cancellationToken);
+                }
+
+                return GetResponse(await request.Content!.ReadAsStringAsync(cancellationToken), HttpStatusCode.OK);
+            }
+
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/movies"))
+            {
+                Page<Entity3> other = new() { Items = [new Entity3("other", Time, "1")] };
+                return GetResponse(DatasyncSerializer.Serialize(other), HttpStatusCode.OK);
+            }
+
+            if (request.RequestUri.Query != "?$skip=1")
+            {
+                return CreateResponse([CreateMovie("page1", Time)], "$skip=1");
+            }
+
+            await StallAsync(cancellationToken);
+            return CreateResponse([CreateMovie("page2", Time)]);
+        }
+
+        private async Task StallAsync(CancellationToken cancellationToken)
+        {
+            _ = this.stalled.TrySetResult();
+            await this.released.Task.WaitAsync(cancellationToken);
+        }
+
+        public void Dispose()
+        {
+            Release();
+            this.pullContext?.Dispose();
+            this.connections.ForEach(c => c.Dispose());
+            File.Delete(this.databasePath);
+        }
+    }
+
+    private sealed class AsyncHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => respond(request, cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs an action after each save, for both kinds of save.
+    /// </summary>
+    private sealed class SavedInterceptor(Func<Task> action) : SaveChangesInterceptor
+    {
+        public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
+        {
+            action().GetAwaiter().GetResult();
+            return result;
+        }
+
+        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            await action();
+            return result;
+        }
+    }
+    #endregion
+
     private sealed class GatedHandler(TaskCompletionSource requestStarted, TaskCompletionSource allowResponse, Func<HttpResponseMessage> responseFactory) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

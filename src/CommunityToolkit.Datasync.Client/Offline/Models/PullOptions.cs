@@ -9,7 +9,7 @@ namespace CommunityToolkit.Datasync.Client.Offline;
 /// <summary>
 /// The options to use for pushing operations to the service.
 /// </summary>
-public class PullOptions
+public class PullOptions : IValidatableObject
 {
     /// <summary>
     /// The number of parallel operations to use for the push operation.
@@ -21,4 +21,40 @@ public class PullOptions
     /// If true, SaveChangesAsync() is called after every service request is received.
     /// </summary>
     public bool SaveAfterEveryServiceRequest { get; set; } = true;
+
+    /// <summary>
+    /// If true, other contexts can save changes while the pull is waiting for the service.  If false (the default),
+    /// those saves wait until the pull is complete.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This setting is in preview.  Its behavior may change based on feedback.
+    /// </para>
+    /// <para>
+    /// If a change is saved for an entity type that is still being pulled, then the pull stops for that entity type
+    /// before it stores the next page, and reports a <see cref="DatasyncException"/> in <see cref="PullResult.LocalExceptions"/>.
+    /// Push the change and pull again to continue.  Other entity types are not affected.
+    /// </para>
+    /// <para>
+    /// Saves still wait while a push is running.  Code that runs as part of a save (such as a <c>SavedChanges</c> handler
+    /// or an interceptor) must not wait for a push, pull, discard, or delta-token reset, because a pull may be waiting for
+    /// that save.  Code that runs when the pull itself saves a page must not wait for a save on another context.  A change
+    /// saved within your own transaction is not visible to the pull until you commit the transaction.
+    /// </para>
+    /// <para>
+    /// This requires <see cref="SaveAfterEveryServiceRequest"/>.
+    /// </para>
+    /// </remarks>
+    public bool AllowSavesDuringPull { get; set; }
+
+    /// <inheritdoc />
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (AllowSavesDuringPull && !SaveAfterEveryServiceRequest)
+        {
+            yield return new ValidationResult(
+                $"{nameof(AllowSavesDuringPull)} requires {nameof(SaveAfterEveryServiceRequest)}.",
+                [nameof(AllowSavesDuringPull), nameof(SaveAfterEveryServiceRequest)]);
+        }
+    }
 }

@@ -305,15 +305,16 @@ public abstract partial class OfflineDbContext : DbContext
         }
 
         _ = await SaveChangesAsync(true, true, cancellationToken).ConfigureAwait(false);
-        using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
+        using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
+
+        // If saves are allowed, then the pull operation manager holds the save barrier while it stores each page instead.
+        using IDisposable? syncLock = pullOptions.AllowSavesDuringPull
+            ? null
+            : await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
 
         foreach (PullRequest pullRequest in pullRequests)
         {
-            int queueCount = await QueueManager.CountOperationsInQueueAsync(pullRequest.EntityType, cancellationToken).ConfigureAwait(false);
-            if (queueCount > 0)
-            {
-                throw new DatasyncException($"There are still pending operations in queue for table '{pullRequest.EntityType.Name}'.");
-            }
+            await QueueManager.ThrowIfOperationsInQueueAsync(pullRequest.EntityType, cancellationToken).ConfigureAwait(false);
         }
 
         return await PullOperationManager.ExecuteAsync(pullRequests, pullOptions, cancellationToken).ConfigureAwait(false);
@@ -368,6 +369,7 @@ public abstract partial class OfflineDbContext : DbContext
         CheckDisposed();
         DefaultDeltaTokenStore.ValidateQueryId(queryId);
 
+        using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
         using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
         await DeltaTokenStore.ResetDeltaTokenAsync(queryId, cancellationToken).ConfigureAwait(false);
     }
@@ -526,11 +528,14 @@ public abstract partial class OfflineDbContext : DbContext
     /// </exception>
     public int SaveChanges(bool acceptAllChangesOnSuccess, bool addToQueue)
     {
-        if (addToQueue)
+        if (!addToQueue || !QueueManager.HasChangesInScope())
         {
-            QueueManager.UpdateOperationsQueue();
+            return base.SaveChanges(acceptAllChangesOnSuccess);
         }
 
+        // Keep the barrier until the queued operations are in the database, so that a pull can't miss them.
+        using IDisposable saveBarrier = Task.Run(() => LockManager.SaveBarrier.AcquireSharedAsync()).GetAwaiter().GetResult();
+        QueueManager.UpdateOperationsQueue();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
@@ -655,11 +660,14 @@ public abstract partial class OfflineDbContext : DbContext
     /// <exception cref="OperationCanceledException">If the <see cref="CancellationToken" /> is canceled.</exception>
     public async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, bool addToQueue, CancellationToken cancellationToken = default)
     {
-        if (addToQueue)
+        if (!addToQueue || !QueueManager.HasChangesInScope())
         {
-            await QueueManager.UpdateOperationsQueueAsync(cancellationToken).ConfigureAwait(false);
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
         }
 
+        // Keep the barrier until the queued operations are in the database, so that a pull can't miss them.
+        using IDisposable saveBarrier = await LockManager.SaveBarrier.AcquireSharedAsync(cancellationToken).ConfigureAwait(false);
+        await QueueManager.UpdateOperationsQueueAsync(cancellationToken).ConfigureAwait(false);
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
     }
 

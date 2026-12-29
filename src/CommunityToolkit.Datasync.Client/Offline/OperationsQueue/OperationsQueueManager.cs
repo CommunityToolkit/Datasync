@@ -84,6 +84,16 @@ internal class OperationsQueueManager : IOperationsQueueManager
             .ToList();
 
     /// <summary>
+    /// Determines if saving the context would add anything to the operations queue.
+    /// </summary>
+    /// <returns><c>true</c> if there are changes for the operations queue; <c>false</c> otherwise.</returns>
+    internal bool HasChangesInScope()
+    {
+        this._context.CheckDisposed();
+        return GetChangedEntitiesInScope().Count > 0;
+    }
+
+    /// <summary>
     /// Retrieves the list of synchronizable entities that are available for datasync operations.
     /// </summary>
     /// <remarks>
@@ -190,6 +200,21 @@ internal class OperationsQueueManager : IOperationsQueueManager
             .CountAsync(cancellationToken);
 
     /// <summary>
+    /// Checks that a pull can store entities of the given type without overwriting changes that have not been pushed.
+    /// </summary>
+    /// <param name="entityType">The entity type being processed.</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
+    /// <returns>A task that completes when the check is done.</returns>
+    /// <exception cref="DatasyncException">Thrown if there are pending operations for the entity type.</exception>
+    internal async Task ThrowIfOperationsInQueueAsync(Type entityType, CancellationToken cancellationToken = default)
+    {
+        if (await CountOperationsInQueueAsync(entityType, cancellationToken).ConfigureAwait(false) > 0)
+        {
+            throw new DatasyncException($"There are still pending operations in queue for table '{entityType.Name}'.");
+        }
+    }
+
+    /// <summary>
     /// Retrieves the list of queued operations for the service.
     /// </summary>
     /// <param name="entityTypeNames">The list of entity types that are in scope.</param>
@@ -262,6 +287,7 @@ internal class OperationsQueueManager : IOperationsQueueManager
         this._context.CheckDisposed();
         ArgumentNullException.ThrowIfNull(predicate);
 
+        using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
         using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
 
         List<EntityEntry<DatasyncOperation>> trackedEntries = ChangeTracker
@@ -317,6 +343,7 @@ internal class OperationsQueueManager : IOperationsQueueManager
         _ = await this._context.SaveChangesAsync(acceptAllChangesOnSuccess: true, cancellationToken).ConfigureAwait(false);
 
         // Lock against other synchronization events.
+        using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
         using IDisposable syncLock = await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
 
         // Determine the list of queued operations in scope.
