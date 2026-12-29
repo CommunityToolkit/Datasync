@@ -52,34 +52,46 @@ internal class DefaultDeltaTokenStore(OfflineDbContext context) : IDeltaTokenSto
     }
 
     /// <summary>
-    /// Sets the delta token for a table/queryId from persistent store.
+    /// Sets the delta token for a table/queryId in the persistent store.
     /// </summary>
     /// <param name="queryId">The query ID of the table.</param>
     /// <param name="value">The value of the delta token.</param>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/> to observe.</param>
-    /// <returns>true if this query ID was set for the first time; false otherwise.</returns>
-    public async Task<bool> SetDeltaTokenAsync(string queryId, DateTimeOffset value, CancellationToken cancellationToken = default)
+    /// <returns>
+    /// A task that returns an <see cref="Action"/> which reverts the change to the tracked delta token entity,
+    /// or a no-op delegate if the delta token value was unchanged.
+    /// </returns>
+    public async Task<Action> SetDeltaTokenAsync(string queryId, DateTimeOffset value, CancellationToken cancellationToken = default)
     {
         ValidateQueryId(queryId);
         long unixms = value.ToUnixTimeMilliseconds();
         DatasyncDeltaToken? deltaToken = await context.DatasyncDeltaTokens.FindAsync([queryId], cancellationToken).ConfigureAwait(false);
         if (deltaToken is null)
         {
-            _ = context.DatasyncDeltaTokens.Add(new DatasyncDeltaToken() { Id = queryId, Value = unixms });
-            return true;
+            EntityEntry<DatasyncDeltaToken> addedEntry = context.DatasyncDeltaTokens.Add(new DatasyncDeltaToken() { Id = queryId, Value = unixms });
+            return () => addedEntry.State = EntityState.Detached;
         }
         else if (deltaToken.Value != unixms)
         {
+            EntityEntry<DatasyncDeltaToken> entry = context.Entry(deltaToken);
+            EntityState state = entry.State;
+            PropertyValues values = entry.CurrentValues.Clone();
             deltaToken.Value = unixms;
 
             // Update() changes an entity that has not been saved yet from Added to Modified, which then fails to save.
-            if (context.Entry(deltaToken).State is not EntityState.Added)
+            if (state is not EntityState.Added)
             {
                 _ = context.DatasyncDeltaTokens.Update(deltaToken);
             }
+
+            return () =>
+            {
+                entry.CurrentValues.SetValues(values);
+                entry.State = state;
+            };
         }
 
-        return false;
+        return static () => { };
     }
 
     /// <summary>
