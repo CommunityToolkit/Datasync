@@ -133,7 +133,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
                     // The next pull asks for rows after the delta-token.  Until the last page is stored, there may be more
                     // rows with the same timestamp to come, so stay one millisecond (the token's precision) behind.
-                    DateTimeOffset checkpoint = pullResponse.Completed && pullResponse.Exception is null ? latestUpdate : latestUpdate.AddMilliseconds(-1);
+                    DateTimeOffset checkpoint = pullResponse.Completed ? latestUpdate : latestUpdate.AddMilliseconds(-1);
                     _ = await TryAdvanceDeltaTokenAsync(pullResponse.QueryId, checkpoint, lastSynchronization, rollback, cancellationToken).ConfigureAwait(false);
 
                     if (pullOptions.SaveAfterEveryServiceRequest)
