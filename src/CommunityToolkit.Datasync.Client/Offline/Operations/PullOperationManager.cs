@@ -71,6 +71,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
 
             EntityMetadata? currentMetadata = null;
             Stack<Action> rollback = new();
+            int pageAdditions = 0, pageDeletions = 0, pageReplacements = 0;
 
             try
             {
@@ -90,13 +91,13 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                         {
                             EntityEntry addedEntry = context.Add(item);
                             rollback.Push(() => addedEntry.State = EntityState.Detached);
-                            result.IncrementAdditions();
+                            pageAdditions++;
                         }
                         else if (originalEntity is not null && metadata.Deleted)
                         {
                             rollback.Push(CreateRollback(context.Entry(originalEntity)));
                             _ = context.Remove(originalEntity);
-                            result.IncrementDeletions();
+                            pageDeletions++;
                         }
                         else if (originalEntity is not null && !metadata.Deleted)
                         {
@@ -120,7 +121,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                                 }
                             }
 
-                            result.IncrementReplacements();
+                            pageReplacements++;
                         }
 
                         if (metadata.UpdatedAt > latestUpdate)
@@ -144,6 +145,8 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     // The page is stored, or is waiting for the final save.  An exception from an event handler must not undo it.
                     rollback.Clear();
                     latestUpdates[pullResponse.QueryId] = latestUpdate;
+                    result.AddOperations(pageAdditions, pageDeletions, pageReplacements);
+                    pageAdditions = pageDeletions = pageReplacements = 0;
 
                     context.SendSynchronizationEvent(new SynchronizationEventArgs()
                     {
@@ -194,6 +197,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     undo();
                 }
 
+                result.AddRolledBackOperations(pageAdditions + pageDeletions + pageReplacements);
                 result.AddLocalException(currentMetadata, ex);
                 context.SendSynchronizationEvent(new SynchronizationEventArgs()
                 {

@@ -1987,6 +1987,11 @@ public class OfflineDbContext_Tests : BaseTest
 
         firstPull.IsSuccessful.Should().BeFalse();
         firstPull.LocalExceptions.Should().ContainKey("bad");
+        firstPull.Additions.Should().Be(2);
+        firstPull.Deletions.Should().Be(0);
+        firstPull.Replacements.Should().Be(0);
+        firstPull.OperationCount.Should().Be(2);
+        firstPull.RolledBackOperations.Should().Be(1);
         (await GetTitles(pullContext)).Should().BeEquivalentTo(new Dictionary<string, string>
         {
             ["existing"] = "before", ["first"] = first.Title, ["same-time"] = sameTime.Title
@@ -1996,6 +2001,11 @@ public class OfflineDbContext_Tests : BaseTest
         PullResult secondPull = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
 
         secondPull.IsSuccessful.Should().BeTrue();
+        secondPull.Additions.Should().Be(2);
+        secondPull.Deletions.Should().Be(0);
+        secondPull.Replacements.Should().Be(2);
+        secondPull.OperationCount.Should().Be(4);
+        secondPull.RolledBackOperations.Should().Be(0);
         pullQueries.Should().HaveCount(2);
         pullQueries[1].Should().Contain("updatedAt gt cast(2024-08-23T20:22:54.290Z,Edm.DateTimeOffset)");
         (await GetTitles(pullContext)).Should().BeEquivalentTo(new Dictionary<string, string>
@@ -2022,12 +2032,22 @@ public class OfflineDbContext_Tests : BaseTest
         PullResult firstPull = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
 
         firstPull.IsSuccessful.Should().BeFalse();
+        firstPull.Additions.Should().Be(0);
+        firstPull.Deletions.Should().Be(0);
+        firstPull.Replacements.Should().Be(0);
+        firstPull.OperationCount.Should().Be(0);
+        firstPull.RolledBackOperations.Should().Be(1);
         (await GetTitles(pullContext)).Should().BeEmpty();
         pullContext.DatasyncDeltaTokens.AsNoTracking().Should().BeEmpty();
 
         PullResult secondPull = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
 
         secondPull.IsSuccessful.Should().BeTrue();
+        secondPull.Additions.Should().Be(2);
+        secondPull.Deletions.Should().Be(0);
+        secondPull.Replacements.Should().Be(0);
+        secondPull.OperationCount.Should().Be(2);
+        secondPull.RolledBackOperations.Should().Be(0);
         pullQueries[1].Should().NotContain("updatedAt gt");
         (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("good", "bad");
     }
@@ -2048,7 +2068,9 @@ public class OfflineDbContext_Tests : BaseTest
 
         ClientMovie deleted = CreateMovie("deleted", time);
         deleted.Deleted = true;
-        UseRoutes(pullContext, _ => CreateResponse([CreateMovie("added", time), CreateMovie("changed", time, "after"), deleted]));
+        ClientMovie unknownDeleted = CreateMovie("unknown-deleted", time);
+        unknownDeleted.Deleted = true;
+        UseRoutes(pullContext, _ => CreateResponse([CreateMovie("added", time), CreateMovie("changed", time, "after"), deleted, unknownDeleted]));
         bool failed = false;
         pullContext.SavingChanges += (_, _) =>
         {
@@ -2062,6 +2084,11 @@ public class OfflineDbContext_Tests : BaseTest
         PullResult firstPull = await pullContext.Movies.PullAsync(TestContext.Current.CancellationToken);
 
         firstPull.IsSuccessful.Should().BeFalse();
+        firstPull.Additions.Should().Be(0);
+        firstPull.Deletions.Should().Be(0);
+        firstPull.Replacements.Should().Be(0);
+        firstPull.OperationCount.Should().Be(0);
+        firstPull.RolledBackOperations.Should().Be(3);
         Dictionary<string, string> afterFailure = await GetTitles(pullContext);
         afterFailure.Keys.Should().BeEquivalentTo("changed", "deleted");
         afterFailure["changed"].Should().Be("before");
@@ -2070,6 +2097,11 @@ public class OfflineDbContext_Tests : BaseTest
         PullResult secondPull = await pullContext.Movies.PullAsync(TestContext.Current.CancellationToken);
 
         secondPull.IsSuccessful.Should().BeTrue();
+        secondPull.Additions.Should().Be(1);
+        secondPull.Deletions.Should().Be(1);
+        secondPull.Replacements.Should().Be(1);
+        secondPull.OperationCount.Should().Be(3);
+        secondPull.RolledBackOperations.Should().Be(0);
         Dictionary<string, string> afterRetry = await GetTitles(pullContext);
         afterRetry.Keys.Should().BeEquivalentTo("changed", "added");
         afterRetry["changed"].Should().Be("after");
@@ -2092,6 +2124,11 @@ public class OfflineDbContext_Tests : BaseTest
         }, TestContext.Current.CancellationToken);
 
         result.IsSuccessful.Should().BeFalse();
+        result.Additions.Should().Be(1);
+        result.Deletions.Should().Be(0);
+        result.Replacements.Should().Be(0);
+        result.OperationCount.Should().Be(1);
+        result.RolledBackOperations.Should().Be(1);
         (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("good");
         pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Id.Should().EndWith("-good");
     }
@@ -2147,6 +2184,11 @@ public class OfflineDbContext_Tests : BaseTest
         PullResult firstPull = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
 
         firstPull.IsSuccessful.Should().BeTrue();
+        firstPull.Additions.Should().Be(2);
+        firstPull.Deletions.Should().Be(0);
+        firstPull.Replacements.Should().Be(0);
+        firstPull.OperationCount.Should().Be(2);
+        firstPull.RolledBackOperations.Should().Be(0);
         (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first", "second");
         pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds());
         events.Count(e => e.EventType == SynchronizationEventType.ItemsCommitted).Should().Be(2);
@@ -2204,6 +2246,11 @@ public class OfflineDbContext_Tests : BaseTest
 
         failed.Should().BeTrue();
         firstPull.IsSuccessful.Should().BeFalse();
+        firstPull.Additions.Should().Be(1);
+        firstPull.Deletions.Should().Be(0);
+        firstPull.Replacements.Should().Be(0);
+        firstPull.OperationCount.Should().Be(1);
+        firstPull.RolledBackOperations.Should().Be(0);
         firstPull.LocalExceptions.Should().ContainSingle().Which.Value.Should().BeOfType<InvalidOperationException>();
         (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first");
         pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds() - 1);
@@ -2231,6 +2278,11 @@ public class OfflineDbContext_Tests : BaseTest
 
         result.IsSuccessful.Should().BeFalse();
         result.LocalExceptions.Should().ContainKey("bad");
+        result.Additions.Should().Be(1);
+        result.Deletions.Should().Be(0);
+        result.Replacements.Should().Be(0);
+        result.OperationCount.Should().Be(1);
+        result.RolledBackOperations.Should().Be(0);
         (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first");
         pullContext.DatasyncDeltaTokens.AsNoTracking().Single().Value.Should().Be(time.ToUnixTimeMilliseconds() - 1);
     }
@@ -2263,6 +2315,80 @@ public class OfflineDbContext_Tests : BaseTest
         tokens.Should().HaveCount(2);
         tokens.Single(kv => kv.Key.EndsWith("-empty")).Value.Should().Be(earlier.ToUnixTimeMilliseconds());
         tokens.Single(kv => kv.Key.EndsWith("-error")).Value.Should().Be(later.ToUnixTimeMilliseconds() - 1);
+    }
+
+    [Fact]
+    public async Task PullAsync_WhenSavingSecondPageFails_CountsOnlyFirstPageOperations()
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext();
+        pullContext.Movies.AddRange(
+            CreateMovie("changed-1", time.AddDays(-2), "before-1"),
+            CreateMovie("deleted-1", time.AddDays(-2)),
+            CreateMovie("changed-2", time.AddDays(-2), "before-2"),
+            CreateMovie("deleted-2", time.AddDays(-2)));
+        await pullContext.SaveChangesAsync(true, false, TestContext.Current.CancellationToken);
+
+        ClientMovie deleted1 = CreateMovie("deleted-1", time);
+        deleted1.Deleted = true;
+        ClientMovie deleted2 = CreateMovie("deleted-2", time.AddMilliseconds(5));
+        deleted2.Deleted = true;
+
+        UseRoutes(pullContext, query => query == "$skip=3"
+            ? CreateResponse([CreateMovie("added-2", time.AddMilliseconds(5)), CreateMovie("changed-2", time.AddMilliseconds(5), "after-2"), deleted2])
+            : CreateResponse([CreateMovie("added-1", time), CreateMovie("changed-1", time, "after-1"), deleted1], "$skip=3"));
+
+        pullContext.SavingChanges += (_, _) =>
+        {
+            if (pullContext.ChangeTracker.Entries<ClientMovie>().Any(e => e.State == EntityState.Added && e.Entity.Id == "added-2"))
+            {
+                throw new InvalidOperationException("Simulated page 2 save failure");
+            }
+        };
+
+        PullOptions options = new() { SaveAfterEveryServiceRequest = true };
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeFalse();
+        result.Additions.Should().Be(1);
+        result.Deletions.Should().Be(1);
+        result.Replacements.Should().Be(1);
+        result.OperationCount.Should().Be(3);
+        result.RolledBackOperations.Should().Be(3);
+        (await GetTitles(pullContext)).Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["added-1"] = "title",
+            ["changed-1"] = "after-1",
+            ["changed-2"] = "before-2",
+            ["deleted-2"] = "title"
+        });
+    }
+
+    [Theory, CombinatorialData]
+    public async Task PullAsync_WhenItemsCommittedHandlerThrows_KeepsCommittedCountsAndZeroRolledBack(bool savePerPage)
+    {
+        DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(1724444574291L);
+        await using TestDbContext pullContext = CreateContext();
+        UseRoutes(pullContext, _ => CreateResponse([CreateMovie("first", time), CreateMovie("second", time)]));
+        pullContext.SynchronizationProgress += (_, args) =>
+        {
+            if (args.EventType == SynchronizationEventType.ItemsCommitted)
+            {
+                throw new InvalidOperationException("Simulated event handler failure");
+            }
+        };
+
+        PullOptions options = new() { SaveAfterEveryServiceRequest = savePerPage };
+        PullResult result = await pullContext.PullAsync([typeof(ClientMovie)], options, TestContext.Current.CancellationToken);
+
+        result.IsSuccessful.Should().BeFalse();
+        result.LocalExceptions.Should().ContainSingle().Which.Value.Should().BeOfType<InvalidOperationException>();
+        result.Additions.Should().Be(2);
+        result.Deletions.Should().Be(0);
+        result.Replacements.Should().Be(0);
+        result.OperationCount.Should().Be(2);
+        result.RolledBackOperations.Should().Be(0);
+        (await GetTitles(pullContext)).Keys.Should().BeEquivalentTo("first", "second");
     }
 
     private static ClientMovie CreateMovie(string id, DateTimeOffset updatedAt, string title = "title")

@@ -13,7 +13,7 @@ namespace CommunityToolkit.Datasync.Client.Offline;
 /// </summary>
 public class PullResult
 {
-    private int _additions, _deletions, _replacements;
+    private int _additions, _deletions, _replacements, _rolledBackOperations;
     private readonly ConcurrentDictionary<Uri, ServiceResponse> _failedRequests = new();
     private readonly ConcurrentDictionary<string, Exception> _localExceptions = new();
 
@@ -23,24 +23,30 @@ public class PullResult
     public bool IsSuccessful { get => this._failedRequests.IsEmpty && this._localExceptions.IsEmpty; } 
 
     /// <summary>
-    /// The total count of operations performed on this pull operation.
+    /// The total count of committed operations performed on this pull operation.
     /// </summary>
     public int OperationCount { get => this._additions + this._deletions + this._replacements; }
 
     /// <summary>
-    /// The number of additions.
+    /// The number of committed additions.
     /// </summary>
     public int Additions { get => this._additions; }
 
     /// <summary>
-    /// The number of deletions.
+    /// The number of committed deletions.
     /// </summary>
     public int Deletions { get => this._deletions; }
 
     /// <summary>
-    /// The number of replacements.
+    /// The number of committed replacements.
     /// </summary>
     public int Replacements { get => this._replacements; }
+
+    /// <summary>
+    /// The number of staged operations that were rolled back due to a local processing or save failure.
+    /// These operations are not included in <see cref="OperationCount"/>.
+    /// </summary>
+    public int RolledBackOperations { get => this._rolledBackOperations; }
 
     /// <summary>
     /// The list of failed requests.  The key is the request URI, and the value is 
@@ -73,12 +79,23 @@ public class PullResult
         _ = this._localExceptions.TryAdd(entityId, exception);
     }
 
-    internal void IncrementAdditions()
-        => Interlocked.Increment(ref this._additions);
+    /// <summary>
+    /// Adds committed operation counts from a processed page.
+    /// </summary>
+    /// <param name="additions">The number of additions committed.</param>
+    /// <param name="deletions">The number of deletions committed.</param>
+    /// <param name="replacements">The number of replacements committed.</param>
+    internal void AddOperations(int additions, int deletions, int replacements)
+    {
+        _ = Interlocked.Add(ref this._additions, additions);
+        _ = Interlocked.Add(ref this._deletions, deletions);
+        _ = Interlocked.Add(ref this._replacements, replacements);
+    }
 
-    internal void IncrementDeletions()
-        => Interlocked.Increment(ref this._deletions);
-
-    internal void IncrementReplacements()
-        => Interlocked.Increment(ref this._replacements);
+    /// <summary>
+    /// Adds rolled-back operation counts from a failed page.
+    /// </summary>
+    /// <param name="count">The number of staged operations that were rolled back.</param>
+    internal void AddRolledBackOperations(int count)
+        => _ = Interlocked.Add(ref this._rolledBackOperations, count);
 }
