@@ -72,6 +72,7 @@ nav:
       - Overview & wire format: in-depth/protocol/index.md
       - CRUD & querying: in-depth/protocol/operations.md
       - Offline synchronization: in-depth/protocol/offline-sync.md
+    - Diagnostics: diagnostics.md
   - Samples:
       - Todo App:
         - Prerequisites: samples/todoapp/prerequisites.md

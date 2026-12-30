@@ -322,10 +322,22 @@ The first example uses the default options as established in the `OnDatasyncInit
 
 By default, saving a synchronizable entity waits until a running pull is complete, including all of its service requests.  On a slow or lost connection, that can take a long time.  Set `AllowSavesDuringPull` to let saves on other contexts go ahead while the pull is waiting for the service:
 
-    PullResult pullResult = await context.PullAsync(new PullOptions { AllowSavesDuringPull = true });
+```csharp
+#pragma warning disable DATASYNC0001
+PullResult pullResult = await context.PullAsync(new PullOptions { AllowSavesDuringPull = true });
+#pragma warning restore DATASYNC0001
+```
 
 !!! warning "Preview"
     This setting is new and has had limited use in real applications.  Test it in your own application before you rely on it.  Its behavior may change based on feedback.
+
+`AllowSavesDuringPull` (both `PullOptions.AllowSavesDuringPull` and `PullRequestBuilder.AllowSavesDuringPull(bool)`) is marked with `[Experimental("DATASYNC0001")]`, so you must suppress [`DATASYNC0001`](../../diagnostics.md#datasync0001) to opt in.  Suppress it at each call site with `#pragma warning disable DATASYNC0001` / `#pragma warning restore DATASYNC0001` as shown above, or project-wide in your `.csproj` file:
+
+```xml
+<PropertyGroup>
+  <NoWarn>$(NoWarn);DATASYNC0001</NoWarn>
+</PropertyGroup>
+```
 
 If you save an entity of a type that is still being pulled, the pull stops for that entity type before it stores any remaining page with items.  This applies even if you saved a different entity of the same type.  Your change is kept, and `PullResult.LocalExceptions` contains a `DatasyncException` saying that there are pending operations.  Push the change and then pull again to continue from the last stored page.  If no more items remain to be stored (for example, an empty final page), the pull completes cleanly and keeps your local change in the queue.  Other entity types are not affected.
 

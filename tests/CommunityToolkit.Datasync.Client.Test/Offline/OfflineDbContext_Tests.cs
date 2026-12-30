@@ -19,6 +19,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Net;
+using System.Reflection;
 
 using TestData = CommunityToolkit.Datasync.TestCommon.TestData;
 
@@ -2727,6 +2728,7 @@ public class OfflineDbContext_Tests : BaseTest
     public enum SaveHook { SavingChanges, SavedChanges, AsyncInterceptor }
 
     private static readonly TimeSpan SaveTimeout = TimeSpan.FromSeconds(10);
+#pragma warning disable DATASYNC0001 // Intentionally testing experimental AllowSavesDuringPull API.
     private static readonly PullOptions AllowSaves = new() { AllowSavesDuringPull = true };
 
     [Fact]
@@ -2741,6 +2743,25 @@ public class OfflineDbContext_Tests : BaseTest
         await withBuilder.Should().ThrowAsync<ArgumentValidationException>();
         this.context.Handler.Requests.Should().BeEmpty();
     }
+
+    [Fact]
+    public void AllowSavesDuringPull_HasExperimentalAttribute()
+    {
+        PropertyInfo property = typeof(PullOptions).GetProperty(nameof(PullOptions.AllowSavesDuringPull));
+        property.Should().NotBeNull();
+        ExperimentalAttribute propertyAttribute = property.GetCustomAttribute<ExperimentalAttribute>();
+        propertyAttribute.Should().NotBeNull();
+        propertyAttribute.DiagnosticId.Should().Be("DATASYNC0001");
+        propertyAttribute.UrlFormat.Should().Be("https://CommunityToolkit.github.io/Datasync/diagnostics/#datasync0001");
+
+        MethodInfo method = typeof(PullRequestBuilder).GetMethod(nameof(PullRequestBuilder.AllowSavesDuringPull), [typeof(bool)]);
+        method.Should().NotBeNull();
+        ExperimentalAttribute methodAttribute = method.GetCustomAttribute<ExperimentalAttribute>();
+        methodAttribute.Should().NotBeNull();
+        methodAttribute.DiagnosticId.Should().Be("DATASYNC0001");
+        methodAttribute.UrlFormat.Should().Be("https://CommunityToolkit.github.io/Datasync/diagnostics/#datasync0001");
+    }
+#pragma warning restore DATASYNC0001
 
     [Theory, CombinatorialData]
     public async Task SaveChanges_DuringDefaultPull_Waits(bool sync)

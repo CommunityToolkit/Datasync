@@ -308,9 +308,11 @@ public abstract partial class OfflineDbContext : DbContext
         using IDisposable operationLock = await LockManager.AcquireOperationLockAsync(cancellationToken).ConfigureAwait(false);
 
         // If saves are allowed, then the pull operation manager holds the save barrier while it stores each page instead.
+#pragma warning disable DATASYNC0001 // AllowSavesDuringPull is experimental.
         using IDisposable? syncLock = pullOptions.AllowSavesDuringPull
             ? null
             : await LockManager.AcquireSynchronizationLockAsync(cancellationToken).ConfigureAwait(false);
+#pragma warning restore DATASYNC0001
 
         foreach (PullRequest pullRequest in pullRequests)
         {

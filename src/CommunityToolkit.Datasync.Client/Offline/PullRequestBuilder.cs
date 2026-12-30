@@ -5,6 +5,7 @@
 using CommunityToolkit.Datasync.Client.Offline.Models;
 using CommunityToolkit.Datasync.Client.Query.Linq;
 using CommunityToolkit.Datasync.Client.Query.OData;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -58,6 +59,7 @@ public class PullRequestBuilder
     /// </summary>
     /// <param name="enabled">If true, allow saves during the pull.</param>
     /// <returns>The builder for chaining</returns>
+    [Experimental(ExperimentalDiagnostics.AllowSavesDuringPullId, UrlFormat = ExperimentalDiagnostics.AllowSavesDuringPullUrl)]
     public PullRequestBuilder AllowSavesDuringPull(bool enabled)
     {
         this.pullOptions.AllowSavesDuringPull = enabled;

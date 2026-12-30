@@ -53,6 +53,9 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
     public async Task<PullResult> ExecuteAsync(IEnumerable<PullRequest> requests, PullOptions pullOptions, CancellationToken cancellationToken = default)
     {
         ArgumentValidationException.ThrowIfNotValid(pullOptions, nameof(pullOptions));
+#pragma warning disable DATASYNC0001 // AllowSavesDuringPull is experimental.
+        bool allowSavesDuringPull = pullOptions.AllowSavesDuringPull;
+#pragma warning restore DATASYNC0001
         PullResult result = new();
 
         // Queries with a page that could not be stored.  Storing a later page would move the delta-token past the
@@ -147,7 +150,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                     && pullResponse.Exception is null
                     && latestUpdates.TryGetValue(pullResponse.QueryId, out finalUpdate);
 
-                if (pullOptions.AllowSavesDuringPull && (hasItems || finalizeDeltaToken))
+                if (allowSavesDuringPull && (hasItems || finalizeDeltaToken))
                 {
                     saveBarrier = await LockManager.SaveBarrier.AcquireExclusiveAsync(cancellationToken).ConfigureAwait(false);
                 }
@@ -155,7 +158,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
                 if (hasItems)
                 {
                     // Don't overwrite a change that was saved after the pull started.
-                    if (pullOptions.AllowSavesDuringPull)
+                    if (allowSavesDuringPull)
                     {
                         await context.QueueManager.ThrowIfOperationsInQueueAsync(pullResponse.EntityType, cancellationToken).ConfigureAwait(false);
                     }
@@ -369,7 +372,7 @@ internal class PullOperationManager(OfflineDbContext context, IEnumerable<Type> 
         await databaseUpdateQueue.WhenComplete();
 
         // If saves are allowed, then every page is already stored, and it is not safe to write without the barrier.
-        if (!pullOptions.AllowSavesDuringPull)
+        if (!allowSavesDuringPull)
         {
             _ = await context.SaveChangesAsync(true, false, cancellationToken).ConfigureAwait(false);
         }
