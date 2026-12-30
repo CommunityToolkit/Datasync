@@ -328,16 +328,8 @@ PullResult pullResult = await context.PullAsync(new PullOptions { AllowSavesDuri
 #pragma warning restore DATASYNC0001
 ```
 
-!!! warning "Preview"
-    This setting is new and has had limited use in real applications.  Test it in your own application before you rely on it.  Its behavior may change based on feedback.
-
-`AllowSavesDuringPull` (both `PullOptions.AllowSavesDuringPull` and `PullRequestBuilder.AllowSavesDuringPull(bool)`) is marked with `[Experimental("DATASYNC0001")]`, so you must suppress [`DATASYNC0001`](../../diagnostics.md#datasync0001) to opt in.  Suppress it at each call site with `#pragma warning disable DATASYNC0001` / `#pragma warning restore DATASYNC0001` as shown above, or project-wide in your `.csproj` file:
-
-```xml
-<PropertyGroup>
-  <NoWarn>$(NoWarn);DATASYNC0001</NoWarn>
-</PropertyGroup>
-```
+!!! warning "Experimental API"
+    The `AllowSavesDuringPull` setting is experimental and may change in future releases.  Review [Diagnostics](../../diagnostics.md) for information on using this setting.
 
 If you save an entity of a type that is still being pulled, the pull stops for that entity type before it stores any remaining page with items.  This applies even if you saved a different entity of the same type.  Your change is kept, and `PullResult.LocalExceptions` contains a `DatasyncException` saying that there are pending operations.  Push the change and then pull again to continue from the last stored page.  If no more items remain to be stored (for example, an empty final page), the pull completes cleanly and keeps your local change in the queue.  Other entity types are not affected.
 
