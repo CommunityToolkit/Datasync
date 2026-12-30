@@ -32,8 +32,9 @@ public class PullOptions : IValidatableObject
     /// </para>
     /// <para>
     /// If a change is saved for an entity type that is still being pulled, then the pull stops for that entity type
-    /// before it stores the next page, and reports a <see cref="DatasyncException"/> in <see cref="PullResult.LocalExceptions"/>.
-    /// Push the change and pull again to continue.  Other entity types are not affected.
+    /// before it stores any remaining page with items, and reports a <see cref="DatasyncException"/> in <see cref="PullResult.LocalExceptions"/>.
+    /// If no more items remain to be stored (for example, an empty final page), the pull completes cleanly and preserves
+    /// the local change.  When stopped, push the change and pull again to continue.  Other entity types are not affected.
     /// </para>
     /// <para>
     /// Saves still wait while a push is running.  Code that runs as part of a save (such as a <c>SavedChanges</c> handler

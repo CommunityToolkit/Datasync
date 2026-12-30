@@ -327,7 +327,7 @@ By default, saving a synchronizable entity waits until a running pull is complet
 !!! warning "Preview"
     This setting is new and has had limited use in real applications.  Test it in your own application before you rely on it.  Its behavior may change based on feedback.
 
-If you save an entity of a type that is still being pulled, the pull stops for that entity type before it stores the next page.  This applies even if you saved a different entity of the same type.  Your change is kept, and `PullResult.LocalExceptions` contains a `DatasyncException` saying that there are pending operations.  Push the change and then pull again to continue from the last stored page.  Other entity types are not affected.
+If you save an entity of a type that is still being pulled, the pull stops for that entity type before it stores any remaining page with items.  This applies even if you saved a different entity of the same type.  Your change is kept, and `PullResult.LocalExceptions` contains a `DatasyncException` saying that there are pending operations.  Push the change and then pull again to continue from the last stored page.  If no more items remain to be stored (for example, an empty final page), the pull completes cleanly and keeps your local change in the queue.  Other entity types are not affected.
 
 There are some limits:
 
