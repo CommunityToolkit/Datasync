@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
 
 namespace CommunityToolkit.Datasync.Client.Offline;
 
@@ -46,16 +47,19 @@ public class PullOptions : IValidatableObject
     /// This requires <see cref="SaveAfterEveryServiceRequest"/>.
     /// </para>
     /// </remarks>
+    [Experimental(ExperimentalDiagnostics.AllowSavesDuringPullId, UrlFormat = ExperimentalDiagnostics.AllowSavesDuringPullUrl)]
     public bool AllowSavesDuringPull { get; set; }
 
     /// <inheritdoc />
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
+#pragma warning disable DATASYNC0001 // AllowSavesDuringPull is experimental.
         if (AllowSavesDuringPull && !SaveAfterEveryServiceRequest)
         {
             yield return new ValidationResult(
                 $"{nameof(AllowSavesDuringPull)} requires {nameof(SaveAfterEveryServiceRequest)}.",
                 [nameof(AllowSavesDuringPull), nameof(SaveAfterEveryServiceRequest)]);
         }
+#pragma warning restore DATASYNC0001
     }
 }

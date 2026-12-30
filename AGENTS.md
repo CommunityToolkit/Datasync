@@ -31,3 +31,24 @@ jobs (Windows, Uno iOS) can take several minutes each, and they
 run in parallel. Plan polling/wait times accordingly — don't assume the run
 is stuck if it's still going after a minute or two; do check back in if it
 hasn't completed after ~6-8 minutes.
+
+## Diagnostic IDs
+
+The canonical registry (log) of Datasync compiler diagnostic IDs lives in
+`docs/diagnostics.md`.
+
+- Diagnostic IDs use the `DATASYNCxxxx` format (4-digit zero-padded sequential
+  numbers starting at `DATASYNC0001`).
+- Check `docs/diagnostics.md` before allocating a new ID and assign the next
+  unused number sequentially.
+- **Never reuse** a diagnostic ID, even after a preview API graduates to stable
+  or is removed — update the existing entry's status in `docs/diagnostics.md`
+  instead.
+- When adding a new diagnostic ID, add both a row in the `Diagnostic ID
+  registry` table and a `### DATASYNCxxxx` section in `docs/diagnostics.md`
+  explaining what it means, how to avoid it, and (for experimental APIs) how to
+  suppress/opt in.
+- Client experimental diagnostic constants are centralized in
+  `src/CommunityToolkit.Datasync.Client/ExperimentalDiagnostics.cs`, with
+  `UrlFormat` pointing to `https://CommunityToolkit.github.io/Datasync/diagnostics/#datasyncxxxx`
+  (lowercase anchor matching MkDocs).
